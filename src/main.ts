@@ -35,7 +35,7 @@ const NAME_KEY = 'dryreach-name';
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.22;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -43,9 +43,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 const scene = new THREE.Scene();
 scene.background = null;
 scene.fog = new THREE.Fog(0xc4623a, 52, 235);
-scene.add(new THREE.HemisphereLight(0xffe0b8, 0x8a4030, 0.78));
-scene.add(new THREE.AmbientLight(0xffd8b4, 0.3));
-const sun = new THREE.DirectionalLight(0xffc98a, 3.5);
+scene.add(new THREE.HemisphereLight(0xffe6c2, 0x9a4630, 0.9));
+scene.add(new THREE.AmbientLight(0xffd2a8, 0.22));
+const sun = new THREE.DirectionalLight(0xffc98a, 3.8);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1536, 1536);
 sun.shadow.camera.near = 0.5;
@@ -467,6 +467,7 @@ function updatePlayer(dt: number): void {
     if (toastTimer <= 0) toastEl.hidden = true;
   }
   world.update(performance.now() / 1000, dt, playerGroup.position);
+  renderer.toneMappingExposure = 1.05 + 0.32 * world.sunDapple;
   world.dust.position.set(0, 0, 0);
 }
 
@@ -737,6 +738,7 @@ const debug = {
   projectPlayer: () => project(player.x, player.y + 1, player.z),
   get camYaw() { return camYaw; },
   setCamYaw: (yaw: number) => { camYaw = yaw; },
+  setPitch: (value: number) => { pitch = THREE.MathUtils.clamp(value, -0.42, 1.02); },
   get pitch() { return pitch; },
   get anim() { return visual?.current ?? 'idle'; },
   get attacking() { return visual?.attacking ?? false; },
@@ -750,6 +752,7 @@ const debug = {
     muted: audio.muted,
     footsteps: audio.footsteps,
     loaded: audio.loadedIds.slice(),
+    ambience: audio.ambienceIds.slice(),
   }),
   computeSpatialParams,
   sfxReceived: () => sfxReceived.map((event) => ({ ...event })),

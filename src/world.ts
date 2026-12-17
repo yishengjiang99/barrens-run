@@ -36,6 +36,7 @@ export interface PropState {
 }
 
 export interface WorldHandles {
+  sunDapple: number;
   grassTime: { value: number };
   bannerTime: { value: number };
   bannerBoost: { value: number };
@@ -76,7 +77,12 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
   }
   colliders.push({ kind: 'cyl', x: 0, z: -2, r: 0.95 });
 
-  scene.add(makeSky());
+  const sky = makeSky();
+  const clouds = makeClouds();
+  const shafts = makeShafts();
+  scene.add(sky);
+  scene.add(clouds);
+  scene.add(shafts);
   scene.add(makeTerrain());
   scene.add(makeMesas());
   scene.add(makeRiverRibbon());
@@ -113,8 +119,12 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
 
   sun.target.position.set(0, 0, 0);
   scene.add(sun.target);
+  const sunDir = new THREE.Vector3(-58, 16, 12).normalize();
+  const lightDir = sunDir.clone().multiplyScalar(-1);
+  const shaftQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), lightDir);
 
   return {
+    sunDapple: 1,
     grassTime,
     bannerTime: props.bannerTime,
     bannerBoost: props.bannerBoost,
@@ -126,8 +136,27 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
     update(time, dt, focus) {
       grassTime.value = time;
       props.bannerTime.value = time;
+      const cover = cloudCover(time);
+      this.sunDapple = 1 - cover * 0.62;
+      sun.intensity = 2.55 + 1.7 * this.sunDapple;
+      sunDir.set(-58, 16, 12).normalize();
+      lightDir.copy(sunDir).multiplyScalar(-1);
+      shaftQuat.setFromUnitVectors(new THREE.Vector3(0, -1, 0), lightDir);
+      sky.position.set(focus.x, 0, focus.z);
+      const skyMat = sky.material as THREE.ShaderMaterial;
+      skyMat.uniforms.uSun.value.copy(sunDir);
+      skyMat.uniforms.uCam.value.set(focus.x, focus.y + 1.6, focus.z);
+      const cloudMat = clouds.material as THREE.ShaderMaterial;
+      cloudMat.uniforms.uTime.value = time;
+      cloudMat.uniforms.uSun.value.copy(sunDir);
+      cloudMat.uniforms.uCam.value.set(focus.x, focus.y, focus.z);
+      const shaftMat = shafts.material as THREE.ShaderMaterial;
+      shaftMat.uniforms.uTime.value = time;
+      shaftMat.uniforms.uCover.value = cover;
+      shafts.quaternion.copy(shaftQuat);
+      shafts.position.set(focus.x, focus.y + 8, focus.z).addScaledVector(lightDir, -28);
       fire.group.scale.setScalar(1 + Math.sin(time * 14) * 0.08 + Math.sin(time * 23) * 0.04);
-      fireLight.intensity = 5.2 + Math.sin(time * 11) * 1.4 + Math.sin(time * 27) * 0.6;
+      fireLight.intensity = (6.4 + Math.sin(time * 11) * 1.5 + Math.sin(time * 27) * 0.8 + Math.sin(time * 6.5) * 0.45) * (0.85 + 0.15 * this.sunDapple);
       for (const chest of chests) {
         const target = chest.open ? -1.35 : 0;
         chest.lid.rotation.x = THREE.MathUtils.damp(chest.lid.rotation.x, target, 7, dt);
@@ -163,6 +192,13 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
   };
 }
 
+function cloudCover(time: number): number {
+  const a = Math.sin(time * 0.07) * 0.5 + 0.5;
+  const b = Math.sin(time * 0.13 + 1.7) * 0.5 + 0.5;
+  const c = Math.sin(time * 0.05 + 0.4) * 0.5 + 0.5;
+  return Math.pow(a * 0.65 + b * 0.35, 1.15) * (0.35 + 0.65 * c);
+}
+
 function makeSky(): THREE.Mesh {
   const geo = new THREE.SphereGeometry(420, 28, 18);
   const mat = new THREE.ShaderMaterial({
@@ -173,23 +209,34 @@ function makeSky(): THREE.Mesh {
       uTop: { value: new THREE.Color(0xf6d7a0) },
       uMid: { value: new THREE.Color(0xe08a45) },
       uHor: { value: new THREE.Color(0xb8432c) },
+      uSun: { value: new THREE.Vector3(-0.85, 0.35, 0.25).normalize() },
+      uCam: { value: new THREE.Vector3() },
     },
     vertexShader: `
-      varying vec3 vPos;
+      varying vec3 vWorld;
       void main() {
-        vPos = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
     fragmentShader: `
-      varying vec3 vPos;
+      varying vec3 vWorld;
       uniform vec3 uTop;
       uniform vec3 uMid;
       uniform vec3 uHor;
+      uniform vec3 uSun;
+      uniform vec3 uCam;
       void main() {
-        float h = normalize(vPos).y;
-        vec3 col = mix(uHor, uMid, smoothstep(-0.05, 0.25, h));
-        col = mix(col, uTop, smoothstep(0.2, 0.85, h));
+        vec3 dir = normalize(vWorld - uCam);
+        float h = dir.y;
+        vec3 col = mix(uHor, uMid, smoothstep(-0.08, 0.22, h));
+        col = mix(col, uTop, smoothstep(0.18, 0.82, h));
+        float sunDot = max(dot(dir, normalize(uSun)), 0.0);
+        float mie = pow(sunDot, 6.0);
+        float core = pow(sunDot, 64.0);
+        col += vec3(1.0, 0.62, 0.28) * mie * 0.72;
+        col += vec3(1.0, 0.93, 0.72) * core;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -198,6 +245,212 @@ function makeSky(): THREE.Mesh {
   mesh.frustumCulled = false;
   mesh.receiveShadow = false;
   mesh.castShadow = false;
+  mesh.renderOrder = -2;
+  return mesh;
+}
+
+function makeClouds(): THREE.Mesh {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const phases: number[] = [];
+  const quads = 12;
+  const pushQuad = (
+    cx: number, cy: number, cz: number,
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    phase: number,
+  ) => {
+    const corners: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (const [u, v] of corners) {
+      positions.push(cx + ax * u + bx * v, cy + ay * u + by * v, cz + az * u + bz * v);
+      uvs.push(u * 0.5 + 0.5, v * 0.5 + 0.5);
+      phases.push(phase);
+    }
+  };
+  for (let i = 0; i < quads; i++) {
+    const angle = -2.6 + (i % 6) * 0.42;
+    const radius = 80 + (i % 3) * 30;
+    const cx = Math.cos(angle) * radius;
+    const cz = Math.sin(angle) * radius * 0.6;
+    const cy = 22 + (i % 4) * 6;
+    const w = 48 + (i % 3) * 16;
+    const h = 16 + (i % 3) * 5;
+    const phase = i * 1.7;
+    const yaw = angle + Math.PI / 2;
+    const rx = Math.cos(yaw) * w;
+    const rz = Math.sin(yaw) * w;
+    pushQuad(cx, cy, cz, rx, 0, rz, 0, h, 0, phase);
+    const yaw2 = yaw + 0.9;
+    pushQuad(cx, cy, cz, Math.cos(yaw2) * w * 0.85, 0, Math.sin(yaw2) * w * 0.85, 0, h * 0.9, 0, phase + 0.4);
+  }
+  const indices: number[] = [];
+  for (let i = 0; i < quads * 2; i++) {
+    const b = i * 4;
+    indices.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(phases, 1));
+  geo.setIndex(indices);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uSun: { value: new THREE.Vector3(-0.85, 0.35, 0.25).normalize() },
+      uCam: { value: new THREE.Vector3() },
+    },
+    vertexShader: `
+      attribute float aPhase;
+      uniform float uTime;
+      uniform vec3 uCam;
+      varying vec2 vUv;
+      varying float vShade;
+      varying vec3 vWorld;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float drift = uTime * 2.4 + aPhase * 18.0;
+        p.x += drift;
+        p.z += drift * 0.35;
+        float span = 460.0;
+        p.x = mod(p.x - uCam.x + span * 0.5, span) - span * 0.5;
+        p.z = mod(p.z - uCam.z + span * 0.5, span) - span * 0.5;
+        vec4 world = modelMatrix * vec4(p, 1.0);
+        world.x += uCam.x;
+        world.z += uCam.z;
+        vWorld = world.xyz;
+        vShade = 0.45 + 0.55 * fract(aPhase * 0.37);
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vShade;
+      varying vec3 vWorld;
+      uniform vec3 uSun;
+      uniform vec3 uCam;
+      void main() {
+        vec2 q = vUv * 2.0 - 1.0;
+        float body = 1.0 - smoothstep(0.55, 1.05, length(q * vec2(1.0, 1.7)));
+        float puff = 1.0 - smoothstep(0.2, 0.85, length((q - vec2(0.22, 0.05)) * vec2(1.5, 2.1)));
+        float puff2 = 1.0 - smoothstep(0.15, 0.7, length((q + vec2(0.28, 0.02)) * vec2(1.8, 2.4)));
+        float alpha = clamp(body + puff * 0.8 + puff2 * 0.55, 0.0, 1.0);
+        if (alpha < 0.03) discard;
+        vec3 dir = normalize(uSun);
+        float rim = pow(max(dot(normalize(vWorld - uCam), dir), 0.0), 1.4);
+        vec3 shadowCol = vec3(0.48, 0.34, 0.26);
+        vec3 silver = vec3(0.93, 0.88, 0.8);
+        vec3 amber = vec3(1.0, 0.7, 0.32);
+        vec3 col = mix(shadowCol, mix(silver, amber, rim), 0.25 + 0.75 * rim);
+        col *= 0.9 + 0.15 * vShade;
+        gl_FragColor = vec4(col, alpha * 0.94);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = -1;
+  return mesh;
+}
+
+function makeShafts(): THREE.Mesh {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const beams = [
+    { x: 0, z: 0, len: 110, r0: 1.6, r1: 16 },
+    { x: 9, z: -4, len: 100, r0: 1.1, r1: 12 },
+    { x: -11, z: 5, len: 104, r0: 1.2, r1: 13 },
+    { x: 4, z: 10, len: 90, r0: 0.8, r1: 9 },
+    { x: -5, z: -9, len: 96, r0: 0.9, r1: 10 },
+  ];
+  const segments = 8;
+  const rings = 6;
+  for (const beam of beams) {
+    const base = positions.length / 3;
+    const stride = segments + 1;
+    for (let i = 0; i <= rings; i++) {
+      const t = i / rings;
+      const y = -t * beam.len;
+      const r = beam.r0 + (beam.r1 - beam.r0) * t;
+      positions.push(beam.x, y, beam.z);
+      uvs.push(0, t);
+      for (let s = 0; s < segments; s++) {
+        const a = (s / segments) * Math.PI * 2;
+        positions.push(beam.x + Math.cos(a) * r, y, beam.z + Math.sin(a) * r);
+        uvs.push(1, t);
+      }
+    }
+    for (let i = 0; i < rings; i++) {
+      for (let s = 0; s < segments; s++) {
+        const c0 = base + i * stride;
+        const c1 = base + (i + 1) * stride;
+        const e0 = c0 + 1 + s;
+        const e1 = c0 + 1 + ((s + 1) % segments);
+        const f0 = c1 + 1 + s;
+        const f1 = c1 + 1 + ((s + 1) % segments);
+        indices.push(c0, e0, e1);
+        indices.push(c1, f1, f0);
+        indices.push(e0, f0, e1, e1, f0, f1);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uCover: { value: 0.2 },
+      uColor: { value: new THREE.Color(0xffc27a) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      void main() {
+        vUv = uv;
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorld;
+      uniform float uTime;
+      uniform float uCover;
+      uniform vec3 uColor;
+      void main() {
+        float radial = 1.0 - smoothstep(0.12, 1.0, vUv.x);
+        float fres = pow(radial, 1.35);
+        float along = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.62, vUv.y);
+        float shimmer = 0.82 + 0.18 * sin(uTime * 1.7 + vWorld.x * 0.15 + vWorld.y * 0.35 + vWorld.z * 0.12);
+        float dust = 0.9 + 0.1 * sin(uTime * 3.1 + vUv.y * 18.0 + vWorld.x * 0.4);
+        float occ = mix(1.0, 0.22, clamp(uCover, 0.0, 1.0));
+        float alpha = fres * along * shimmer * dust * occ;
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(uColor * (0.9 + 0.45 * fres), alpha * 0.72);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 2;
   return mesh;
 }
 

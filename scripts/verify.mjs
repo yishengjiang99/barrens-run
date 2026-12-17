@@ -61,6 +61,7 @@ try {
     'attack_outrunner.mp3', 'attack_plainswalker.mp3', 'attack_bristle.mp3', 'attack_strider.mp3',
     'interact_drum.mp3', 'interact_chest.mp3', 'interact_water.mp3', 'interact_banner.mp3',
     'bird_call_1.mp3', 'bird_call_2.mp3',
+    'ambience_savanna_wind.mp3', 'ambience_campfire.mp3',
   ];
   for (const name of sfxNames) {
     const res = await fetch(`${BASE}sfx/${name}`);
@@ -93,6 +94,9 @@ try {
   await page.waitForFunction(() => window.__DRYREACH__.audio().loaded.length === 15, null, { timeout: 15000 });
   const loaded = await page.evaluate(() => window.__DRYREACH__.audio().loaded);
   check(loaded.length === 15, `decoded all 15 sfx buffers (${loaded.length})`);
+  await page.waitForFunction(() => window.__DRYREACH__.audio().ambience.length === 2, null, { timeout: 15000 });
+  const ambience = await page.evaluate(() => window.__DRYREACH__.audio().ambience);
+  check(ambience.length === 2, `decoded wind and campfire beds (${ambience.join(', ')})`);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.__DRYREACH__.mode === 'menu');
   check(errors.length === 0, `menu has zero errors (${errors.length})`);
@@ -254,6 +258,24 @@ try {
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${ART}/dryreach-camp.png` });
   console.log('saved camp screenshot');
+  await page.evaluate(() => {
+    window.__DRYREACH__.teleport(8, 18, 0);
+    const sx = -58;
+    const sz = 12;
+    const len = Math.hypot(sx, sz);
+    const ux = sx / len;
+    const uz = sz / len;
+    const turn = 0.85;
+    const lx = ux * Math.cos(turn) - uz * Math.sin(turn);
+    const lz = ux * Math.sin(turn) + uz * Math.cos(turn);
+    window.__DRYREACH__.setCamYaw(Math.atan2(-lx, -lz));
+    window.__DRYREACH__.setPitch(-0.22);
+  });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${ART}/dryreach-shafts.png` });
+  const callsAfterShafts = await page.evaluate(() => window.__DRYREACH__.drawCalls);
+  console.log('draw calls with shafts view', callsAfterShafts);
+  check(callsAfterShafts > 5 && callsAfterShafts < 80, `light-shaft view stays under 80 draw calls (${callsAfterShafts})`);
 
   // Two peers, fresh pages.
   const room = 'K7QH';
@@ -307,13 +329,13 @@ try {
       document.getElementById('view').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
     });
     let swung = false;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 24; i++) {
       const animNow = await b.evaluate(() => window.__DRYREACH__.players().find((p) => p.remote)?.anim);
       if (animNow === 'attack') {
         swung = true;
         break;
       }
-      await b.waitForTimeout(150);
+      await b.waitForTimeout(80);
     }
     check(swung, 'remote page sees the swing');
     let exchanged = false;

@@ -53,6 +53,7 @@ export class CharacterVisual {
   current: ClipName = 'idle';
   locomotion: ClipName = 'idle';
   attacking = false;
+  private attackUntil = 0;
   height: number;
 
   constructor(template: RigTemplate) {
@@ -104,7 +105,9 @@ export class CharacterVisual {
     if (this.attacking) {
       const atk = this.actions.attack;
       const dur = atk.getClip().duration || 0.5;
-      if (atk.paused || atk.time >= dur - 0.04 || (this.current !== 'attack' && this.current !== 'hit')) {
+      const held = performance.now() < this.attackUntil;
+      const finished = atk.paused || atk.time >= dur - 0.04;
+      if (!held && (finished || (this.current !== 'attack' && this.current !== 'hit'))) {
         this.attacking = false;
         if (this.current !== this.locomotion) this.fadeTo(this.locomotion, 0.12);
       }
@@ -147,6 +150,7 @@ export class CharacterVisual {
     if (prev && prev !== next) prev.crossFadeTo(next, 0.08, false);
     this.current = 'attack';
     this.attacking = true;
+    this.attackUntil = performance.now() + 650;
   }
 
   /**

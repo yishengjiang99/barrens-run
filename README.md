@@ -108,11 +108,11 @@ Scene rate is 30 fps. Each clip is also pushed to an NLA track of the same name.
 
 Dryreach is a seeded 400×400 m savanna: the same height for every client. North and east are red mesas you cannot walk through. The center is a packed-earth junction with four wooden signs (Redmesa Watch, Dustspire, Salt Cistern, Thorn Hollow), a stone ring, and a dry well. West is a bristle camp (huts, drying racks, a crackling fire, banner, drum, water sack). South is a cracked riverbed and a watering hole. Eighty twisted flat-topped trees, boulders, sun-bleached bones, termite mounds, a wrecked cart, and three chests are scattered on the grass. Grass cards sway in the vertex shader. Eight ambient creatures follow baked closed paths. A north-up minimap sits in the corner.
 
-Late-afternoon sun, long shadows, drifting dust, a warm sky, and reddish-ochre fog. Trees, rocks, grass, bones, and mounds are instanced so a frame stays under 80 draw calls.
+Late-afternoon sun, ACES filmic grading, soft shadows, drifting dust, and reddish-ochre fog. The sky dome carries a soft sun halo. One cloud sheet drifts across that sky with amber rims, and one volumetric shaft mesh drops god rays along the sun. Both are a single draw each, so the frame stays under 80 draw calls. Clouds crossing the sun dim the shafts and the sun together. Trees, rocks, grass, bones, and mounds are instanced.
 
 ## Music
 
-The score is synthesized in the Web Audio API (nothing is sampled from a recording): a ~90 second loop in 6/8 with a hand drum, a low plucked string, a breathy flute, and a soft shaker. Inside the west camp, a second layer a fifth higher fades in. The audio context starts on **Enter the grass**. The speaker button mutes this music only.
+The score is synthesized in the Web Audio API (nothing is sampled from a recording): a ~90 second loop in 6/8 with a hand drum, a low plucked string, a breathy flute, and a soft shaker. Inside the west camp, a second layer a fifth higher fades in. The audio context starts on **Enter the grass**. The speaker button mutes this music only. Flute, low string, and hand drum send into a generated open-plains impulse through a `ConvolverNode`, so the phrases sit in a warm dusty hall. The flute is D Dorian, mostly fifths and the octave, with several bars of silence between phrases so the wind can be heard. A fifth-higher copy of that score still fades in inside the west camp.
 
 ## Sound effects
 
@@ -131,6 +131,8 @@ The score is synthesized in the Web Audio API (nothing is sampled from a recordi
 | `interact_water.mp3` | Water sack |
 | `interact_banner.mp3` | Banner in the wind |
 | `bird_call_1.mp3`, `bird_call_2.mp3` | Hawks over the grass |
+
+`ambience_savanna_wind.mp3` is a 16-second stereo bed of late-afternoon wind, dry grass, and faint cicadas. Two copies overlap and crossfade so the loop has no click. `ambience_campfire.mp3` is a 10-second mono crackle looped the same way and fed through the ITD spatializer at the west camp fire, so it pans and delays as you walk around the pit. Both stay on the effects bus, so muting music leaves them audible.
 
 They are fetched from `import.meta.env.BASE_URL + 'sfx/…'` and decoded with `AudioContext.decodeAudioData`. If a file fails to decode, that one cue falls back to a short synthesized burst. Wind stays synthesized. Bird calls use the same clips, placed on the circling hawk paths.
 

@@ -2,6 +2,7 @@
 
 import { computeSpatialParams, type SpatialParams, type Vec3 } from './spatial';
 import type { CharId } from './actors';
+import { CAMP, terrainHeight } from './terrain';
 
 export const SFX_IDS = [
   'footstep_1',
@@ -35,18 +36,27 @@ const EIGHTH = 0.375;
 const BARS = 40;
 const EIGHTHS = BARS * 6; // 90 seconds exactly, in 6/8
 
-const FLUTE_HZ = [293.66, 329.63, 349.23, 392.0, 440.0, 523.25];
+// D Dorian, wide leaps (fifths and the octave) and long silences so the wind can breathe.
+const FLUTE_HZ = [293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25, 587.33];
 const BASS_HZ = [73.42, 87.31, 98.0, 110.0, 130.81];
 const BASS_DEG = [0, 0, 3, 4, 0, 2, 3, 0];
 const FLUTE: number[] = [
-  0, -1, -1, 2, -1, -1,
-  4, -1, 3, -1, 2, -1,
-  -1, -1, 0, -1, -1, 2,
-  3, -1, -1, 4, -1, 2,
-  0, -1, 2, -1, 4, -1,
-  5, -1, 4, -1, 3, -1,
-  2, -1, -1, 0, -1, -1,
-  -1, -1, 2, -1, 0, -1,
+  0, -1, -1, 4, -1, -1,
+  7, -1, -1, 2, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  3, -1, -1, 0, -1, 4,
+  -1, 7, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  -1, -1, -1, -1, -1, -1,
+  6, -1, 3, -1, 0, -1,
+  -1, -1, -1, -1, -1, -1,
 ];
 
 export class SavannaAudio {
@@ -68,6 +78,18 @@ export class SavannaAudio {
   private listener: Vec3 = { x: 0, y: 1.6, z: 0 };
   private hearRight: Vec3 = { x: 1, y: 0, z: 0 };
   readonly loadedIds: SfxId[] = [];
+  readonly ambienceIds: string[] = [];
+  private windBuffer: AudioBuffer | null = null;
+  private fireBuffer: AudioBuffer | null = null;
+  private windNext = 0;
+  private fireNext = 0;
+  private synthWind: GainNode | null = null;
+  private fireFilter: BiquadFilterNode | null = null;
+  private fireLeftDelay: DelayNode | null = null;
+  private fireRightDelay: DelayNode | null = null;
+  private fireLeftGain: GainNode | null = null;
+  private fireRightGain: GainNode | null = null;
+  private score!: GainNode;
 
   unlock(): void {
     if (!this.ctx) {
@@ -76,10 +98,23 @@ export class SavannaAudio {
       this.music = this.ctx.createGain();
       this.fifth = this.ctx.createGain();
       this.sfx = this.ctx.createGain();
+      this.score = this.ctx.createGain();
       this.music.gain.value = this.musicLevel;
       this.fifth.gain.value = 0;
       this.sfx.gain.value = 1;
-      this.fifth.connect(this.music);
+      this.score.gain.value = 1;
+      const dry = this.ctx.createGain();
+      const wet = this.ctx.createGain();
+      dry.gain.value = 0.74;
+      wet.gain.value = 0.48;
+      const convolver = this.ctx.createConvolver();
+      convolver.buffer = this.makePlainsImpulse();
+      this.score.connect(dry);
+      dry.connect(this.music);
+      this.score.connect(convolver);
+      convolver.connect(wet);
+      wet.connect(this.music);
+      this.fifth.connect(this.score);
       this.music.connect(this.ctx.destination);
       this.sfx.connect(this.ctx.destination);
       this.noise = this.makeNoise(2);
@@ -135,6 +170,8 @@ export class SavannaAudio {
       this.eighthIndex++;
       this.nextEighth += EIGHTH;
     }
+    this.pumpLoops();
+    this.updateCampfireSpace();
     if (t > this.birdAt) {
       const path = BIRD_PATHS[this.birdIndex % BIRD_PATHS.length];
       const angle = t * path.speed + path.phase;
@@ -231,6 +268,25 @@ export class SavannaAudio {
         // Keep the synthesized burst for this id.
       }
     }));
+    await Promise.all((['ambience_savanna_wind', 'ambience_campfire'] as const).map(async (id) => {
+      try {
+        const res = await fetch(`${base}sfx/${id}.mp3`);
+        if (!res.ok) return;
+        const bytes = await res.arrayBuffer();
+        const decoded = await this.ctx!.decodeAudioData(bytes.slice(0));
+        if (id === 'ambience_savanna_wind') this.windBuffer = decoded;
+        else {
+          this.fireBuffer = decoded;
+          this.ensureCampfireChain();
+        }
+        this.ambienceIds.push(id);
+      } catch {
+        // The synthesized wind bed remains if the file cannot be decoded.
+      }
+    }));
+    if (this.windBuffer && this.synthWind) {
+      this.synthWind.gain.setTargetAtTime(0.008, this.ctx.currentTime, 0.6);
+    }
   }
 
   private playBuffer(buffer: AudioBuffer, spatial: SpatialParams, volume: number): void {
@@ -307,17 +363,17 @@ export class SavannaAudio {
     const inBar = index % 6;
     const bar = Math.floor(index / 6) % 8;
     const accent = inBar === 0 ? 0.55 : inBar === 3 ? 0.38 : inBar === 2 || inBar === 4 ? 0.16 : 0;
-    if (accent) this.drum(time, accent, this.music);
+    if (accent) this.drum(time, accent, this.score);
     const shaker = inBar === 0 || inBar === 3 ? 0.07 : 0.035;
     this.shaker(time, shaker);
 
     if (inBar === 0) {
       const deg = BASS_DEG[bar % BASS_DEG.length];
-      this.pluck(time, BASS_HZ[deg], 0.16, this.music);
+      this.pluck(time, BASS_HZ[deg], 0.16, this.score);
       this.pluck(time, BASS_HZ[deg] * 1.5, 0.1, this.fifth);
     } else if (inBar === 3 && bar % 2 === 1) {
       const deg = BASS_DEG[(bar + 2) % BASS_DEG.length];
-      this.pluck(time, BASS_HZ[deg] * 2, 0.07, this.music);
+      this.pluck(time, BASS_HZ[deg] * 2, 0.07, this.score);
       this.pluck(time, BASS_HZ[deg] * 3, 0.05, this.fifth);
     }
 
@@ -325,7 +381,7 @@ export class SavannaAudio {
     const degree = FLUTE[phrase];
     if (degree >= 0) {
       const dur = FLUTE[(phrase + 1) % FLUTE.length] < 0 ? EIGHTH * 2.05 : EIGHTH * 0.95;
-      this.flute(time, FLUTE_HZ[degree], dur, this.music, 0.07);
+      this.flute(time, FLUTE_HZ[degree], dur, this.score, 0.05);
       this.flute(time, FLUTE_HZ[degree] * 1.5, dur, this.fifth, 0.055);
     }
   }
@@ -429,6 +485,91 @@ export class SavannaAudio {
     src.stop(time + dur);
   }
 
+  private makePlainsImpulse(): AudioBuffer {
+    const ctx = this.ctx!;
+    const rate = ctx.sampleRate;
+    const len = Math.floor(rate * 2.6);
+    const impulse = ctx.createBuffer(2, len, rate);
+    for (let channel = 0; channel < 2; channel++) {
+      const data = impulse.getChannelData(channel);
+      for (let i = 0; i < len; i++) {
+        const t = i / rate;
+        const decay = Math.exp(-t * 1.28);
+        const early = Math.exp(-t * 28);
+        const width = channel === 0 ? 1 : 0.82 + 0.18 * Math.sin(i * 0.017);
+        data[i] = (Math.random() * 2 - 1) * decay * (0.3 + 0.7 * early) * width;
+      }
+    }
+    return impulse;
+  }
+
+  private pumpLoops(): void {
+    if (!this.ctx) return;
+    if (this.windBuffer) this.scheduleOverlap(this.windBuffer, this.sfx, 0.4, 'wind');
+    if (this.fireBuffer && this.fireFilter) this.scheduleOverlap(this.fireBuffer, this.fireFilter, 0.85, 'fire');
+  }
+
+  private scheduleOverlap(buffer: AudioBuffer, dest: AudioNode, level: number, which: 'wind' | 'fire'): void {
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    let next = which === 'wind' ? this.windNext : this.fireNext;
+    if (next === 0) next = now + 0.05;
+    const fade = Math.min(2.4, buffer.duration * 0.18);
+    while (next < now + 0.55) {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const g = ctx.createGain();
+      const dur = buffer.duration;
+      g.gain.setValueAtTime(0.0001, next);
+      g.gain.linearRampToValueAtTime(level, next + fade);
+      g.gain.setValueAtTime(level, Math.max(next + fade, next + dur - fade));
+      g.gain.linearRampToValueAtTime(0.0001, next + dur);
+      src.connect(g);
+      g.connect(dest);
+      src.start(next);
+      src.stop(next + dur + 0.03);
+      next += dur - fade;
+    }
+    if (which === 'wind') this.windNext = next;
+    else this.fireNext = next;
+  }
+
+  private ensureCampfireChain(): void {
+    if (!this.ctx || !this.sfx || this.fireFilter) return;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 8000;
+    filter.Q.value = 0.7;
+    const leftDelay = this.ctx.createDelay(0.02);
+    const rightDelay = this.ctx.createDelay(0.02);
+    const leftGain = this.ctx.createGain();
+    const rightGain = this.ctx.createGain();
+    const merger = this.ctx.createChannelMerger(2);
+    filter.connect(leftDelay);
+    filter.connect(rightDelay);
+    leftDelay.connect(leftGain);
+    rightDelay.connect(rightGain);
+    leftGain.connect(merger, 0, 0);
+    rightGain.connect(merger, 0, 1);
+    merger.connect(this.sfx);
+    this.fireFilter = filter;
+    this.fireLeftDelay = leftDelay;
+    this.fireRightDelay = rightDelay;
+    this.fireLeftGain = leftGain;
+    this.fireRightGain = rightGain;
+  }
+
+  private updateCampfireSpace(): void {
+    if (!this.fireFilter || !this.fireLeftDelay || !this.fireRightDelay || !this.fireLeftGain || !this.fireRightGain) return;
+    const y = terrainHeight(CAMP.x, CAMP.z) + 0.5;
+    const spatial = computeSpatialParams(this.listener, this.hearRight, { x: CAMP.x, y, z: CAMP.z });
+    this.fireFilter.frequency.value = spatial.lowpassHz;
+    this.fireLeftDelay.delayTime.value = spatial.leftDelaySec;
+    this.fireRightDelay.delayTime.value = spatial.rightDelaySec;
+    this.fireLeftGain.gain.value = spatial.leftGain;
+    this.fireRightGain.gain.value = spatial.rightGain;
+  }
+
   private startWind(): void {
     if (!this.ctx || !this.sfx) return;
     const src = this.ctx.createBufferSource();
@@ -439,6 +580,7 @@ export class SavannaAudio {
     lp.frequency.value = 480;
     const g = this.ctx.createGain();
     g.gain.value = 0.045;
+    this.synthWind = g;
     const lfo = this.ctx.createOscillator();
     lfo.frequency.value = 0.07;
     const depth = this.ctx.createGain();

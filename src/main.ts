@@ -895,12 +895,12 @@ function resize(): void {
 
 function renderPreviews(dt: number): void {
   const now = performance.now();
-  const dpr = renderer.getPixelRatio();
   const w = window.innerWidth;
   const h = window.innerHeight;
+  // setViewport/setScissor take CSS pixels. The renderer multiplies by the pixel ratio itself.
   renderer.autoClear = false;
   renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, Math.floor(w * dpr), Math.floor(h * dpr));
+  renderer.setViewport(0, 0, w, h);
   renderer.setClearColor(0x000000, 0);
   renderer.clear(true, true, true);
   renderer.setScissorTest(true);
@@ -910,10 +910,10 @@ function renderPreviews(dt: number): void {
     else preview.visual.updateLocal(dt, 'idle');
     const rect = preview.el.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) continue;
-    const x = Math.floor(rect.left * dpr);
-    const y = Math.floor((h - rect.bottom) * dpr);
-    const rw = Math.max(1, Math.floor(rect.width * dpr));
-    const rh = Math.max(1, Math.floor(rect.height * dpr));
+    const x = Math.floor(rect.left);
+    const y = Math.floor(h - rect.bottom);
+    const rw = Math.max(1, Math.floor(rect.width));
+    const rh = Math.max(1, Math.floor(rect.height));
     renderer.setViewport(x, y, rw, rh);
     renderer.setScissor(x, y, rw, rh);
     renderer.setClearColor(0x3a1814, 1);
@@ -928,9 +928,7 @@ function renderPreviews(dt: number): void {
 function renderGame(): void {
   renderer.autoClear = true;
   renderer.setScissorTest(false);
-  const w = Math.floor(window.innerWidth * renderer.getPixelRatio());
-  const h = Math.floor(window.innerHeight * renderer.getPixelRatio());
-  renderer.setViewport(0, 0, w, h);
+  renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
   renderer.setClearColor(0xb85a38, 1);
   renderer.render(scene, camera);
   drawCalls = renderer.info.render.calls;
@@ -1016,9 +1014,13 @@ function setupPreviews(loaded: Record<CharId, RigTemplate>): void {
     ground.position.y = 0.001;
     previewScene.add(ground);
     const previewCamera = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
-    const radius = Math.max(1.4, body.height * 0.9);
-    previewCamera.position.set(radius * 0.85, body.height * 0.62, radius * 1.55);
-    previewCamera.lookAt(0, body.height * 0.46, 0);
+    // Frame the body, not a spear or cloak that stretches the bounding box.
+    const bodyHeight = THREE.MathUtils.clamp(body.height, 1.15, 2.2);
+    const lookY = bodyHeight * 0.5;
+    const fit = bodyHeight / (2 * Math.tan(THREE.MathUtils.degToRad(15)));
+    const dist = fit * 1.22;
+    previewCamera.position.set(dist * 0.42, lookY + bodyHeight * 0.06, dist);
+    previewCamera.lookAt(0, lookY, 0);
     previews.set(id, { id, el, scene: previewScene, camera: previewCamera, visual: body, holdUntil: 0 });
   }
 }

@@ -1,4 +1,4 @@
-/** Savanna music (synthesized) and ElevenLabs effects with stereo delay. */
+/** Savanna music (Red Mesa Dusk, synthesized fallback) and ElevenLabs effects. */
 
 import { computeSpatialParams, computeVoiceSpatialParams, type SpatialParams, type Vec3 } from './spatial';
 import type { CharId } from './actors';
@@ -84,7 +84,7 @@ export class SavannaAudio {
   private started = false;
   muted = false;
   footsteps = 0;
-  private musicLevel = 0.9;
+  private musicLevel = 0;
   private birdAt = 0;
   private birdIndex = 0;
   private buffers = new Map<SfxId, AudioBuffer>();
@@ -104,6 +104,17 @@ export class SavannaAudio {
   private fireLeftGain: GainNode | null = null;
   private fireRightGain: GainNode | null = null;
   private score!: GainNode;
+  private trackBuffer: AudioBuffer | null = null;
+  private trackNext = 0;
+  private trackIntro = true;
+  /** pending until the mp3 decodes; synth only if that fetch fails. */
+  private scoreMode: 'pending' | 'track' | 'synth' = 'pending';
+  /**
+   * Red Mesa Dusk is mastered at -16.5 LUFS. The wind bed is -20.1 LUFS
+   * and then attenuated by 0.4, so 0.14 puts the score about 5 dB under it.
+   */
+  private readonly trackLevel = 0.14;
+  private readonly synthLevel = 0.9;
   private voiceBus: GainNode | null = null;
   private voices = new Map<string, VoiceTap>();
   private micAnalyser: AnalyserNode | null = null;
@@ -119,7 +130,8 @@ export class SavannaAudio {
       this.fifth = this.ctx.createGain();
       this.sfx = this.ctx.createGain();
       this.score = this.ctx.createGain();
-      this.music.gain.value = this.musicLevel;
+      this.music.gain.value = 0;
+      this.musicLevel = 0;
       this.fifth.gain.value = 0;
       this.sfx.gain.value = 1;
       this.score.gain.value = 1;
@@ -148,9 +160,21 @@ export class SavannaAudio {
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     if (!this.started) {
       this.started = true;
-      this.nextEighth = this.ctx.currentTime + 0.08;
-      this.eighthIndex = 0;
+      void this.loadSoundtrack();
     }
+  }
+
+  get soundtrack(): 'pending' | 'track' | 'synth' {
+    return this.scoreMode;
+  }
+
+  get musicDuration(): number {
+    return this.trackBuffer?.duration ?? 0;
+  }
+
+  /** True once a copy of Red Mesa Dusk has been scheduled on the music bus. */
+  get scorePlaying(): boolean {
+    return this.scoreMode === 'track' && this.trackNext > 0;
   }
 
   get running(): boolean {
@@ -172,11 +196,9 @@ export class SavannaAudio {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    this.musicLevel = muted ? 0 : 0.9;
-    if (!this.ctx || !this.music) return;
-    const now = this.ctx.currentTime;
-    this.music.gain.cancelScheduledValues(now);
-    this.music.gain.setValueAtTime(this.musicLevel, now);
+    const open = this.scoreMode === 'track' ? this.trackLevel : this.scoreMode === 'synth' ? this.synthLevel : 0;
+    this.musicLevel = muted ? 0 : open;
+    this.approachMusic(this.musicLevel, 0.22);
   }
 
   toggleMute(): void {
@@ -193,10 +215,12 @@ export class SavannaAudio {
   tick(): void {
     if (!this.ctx || !this.started) return;
     const t = this.ctx.currentTime;
-    while (this.nextEighth < t + 0.28) {
-      this.scheduleEighth(this.eighthIndex % EIGHTHS, this.nextEighth);
-      this.eighthIndex++;
-      this.nextEighth += EIGHTH;
+    if (this.scoreMode === 'synth') {
+      while (this.nextEighth < t + 0.28) {
+        this.scheduleEighth(this.eighthIndex % EIGHTHS, this.nextEighth);
+        this.eighthIndex++;
+        this.nextEighth += EIGHTH;
+      }
     }
     this.pumpLoops();
     this.updateCampfireSpace();
@@ -686,10 +710,72 @@ export class SavannaAudio {
     return impulse;
   }
 
+  private async loadSoundtrack(): Promise<void> {
+    if (!this.ctx) return;
+    try {
+      const res = await fetch(`${import.meta.env.BASE_URL}music/dryreach-savanna.mp3`);
+      if (!res.ok) throw new Error(`soundtrack ${res.status}`);
+      const bytes = await res.arrayBuffer();
+      if (!this.ctx || this.scoreMode !== 'pending') return;
+      const decoded = await this.ctx.decodeAudioData(bytes.slice(0));
+      if (!this.ctx || this.scoreMode !== 'pending') return;
+      this.trackBuffer = decoded;
+      this.scoreMode = 'track';
+      if (!this.muted) this.approachMusic(this.trackLevel, 2.8);
+    } catch {
+      this.beginSynth();
+    }
+  }
+
+  private beginSynth(): void {
+    if (!this.ctx || this.scoreMode !== 'pending') return;
+    this.scoreMode = 'synth';
+    this.nextEighth = this.ctx.currentTime + 0.08;
+    this.eighthIndex = 0;
+    if (!this.muted) this.approachMusic(this.synthLevel, 1.6);
+  }
+
+  private approachMusic(level: number, seconds: number): void {
+    this.musicLevel = level;
+    if (!this.ctx || !this.music) return;
+    const now = this.ctx.currentTime;
+    this.music.gain.cancelScheduledValues(now);
+    this.music.gain.setValueAtTime(this.music.gain.value, now);
+    this.music.gain.linearRampToValueAtTime(level, now + seconds);
+  }
+
   private pumpLoops(): void {
     if (!this.ctx) return;
+    if (this.trackBuffer) this.scheduleTrack();
     if (this.windBuffer) this.scheduleOverlap(this.windBuffer, this.sfx, 0.4, 'wind');
     if (this.fireBuffer && this.fireFilter) this.scheduleOverlap(this.fireBuffer, this.fireFilter, 0.85, 'fire');
+  }
+
+  /** Overlap the mastered loop on the music bus. The first copy eases in; later copies crossfade. */
+  private scheduleTrack(): void {
+    const ctx = this.ctx!;
+    const buffer = this.trackBuffer!;
+    const now = ctx.currentTime;
+    const dur = buffer.duration;
+    const fade = Math.min(3.5, dur * 0.08);
+    let next = this.trackNext === 0 ? now + 0.05 : this.trackNext;
+    while (next < now + 0.6) {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const g = ctx.createGain();
+      const up = this.trackIntro ? 0.45 : fade;
+      g.gain.setValueAtTime(0.0001, next);
+      g.gain.linearRampToValueAtTime(1, next + up);
+      g.gain.setValueAtTime(1, Math.max(next + up, next + dur - fade));
+      g.gain.linearRampToValueAtTime(0.0001, next + dur);
+      src.connect(g);
+      g.connect(this.music);
+      src.start(next);
+      src.stop(next + dur + 0.05);
+      next += dur - fade;
+      this.trackIntro = false;
+    }
+    this.trackNext = next;
   }
 
   private scheduleOverlap(buffer: AudioBuffer, dest: AudioNode, level: number, which: 'wind' | 'fire'): void {

@@ -130,7 +130,11 @@ Late-afternoon sun, ACES filmic grading, soft shadows, drifting dust, and reddis
 
 ## Music
 
-The score is synthesized in the Web Audio API (nothing is sampled from a recording): a ~90 second loop in 6/8 with a hand drum, a low plucked string, a breathy flute, and a soft shaker. Inside the west camp, a second layer a fifth higher fades in. The audio context starts on **Enter the grass**. The speaker button mutes this music only. Flute, low string, and hand drum send into a generated open-plains impulse through a `ConvolverNode`, so the phrases sit in a warm dusty hall. The flute is D Dorian, mostly fifths and the octave, with several bars of silence between phrases so the wind can be heard. A fifth-higher copy of that score still fades in inside the west camp.
+**Red Mesa Dusk** (`public/music/dryreach-savanna.mp3`) is the background score: 2:10, D Dorian, 68 BPM, mastered at -16.5 LUFS. **Enter the grass** starts the audio context, fetches the file from `import.meta.env.BASE_URL + 'music/dryreach-savanna.mp3'`, and fades it in over a few seconds. Each loop overlaps the next by about 3.5 seconds so the join does not click. The file is already mixed, so it goes straight to the music bus and skips the plains reverb used by the fallback.
+
+The bus sits about 5 dB under the wind bed. The speaker button, and **M**, mute that bus only. Wind, campfire, footsteps, and proximity voice stay up.
+
+If the mp3 cannot be fetched or decoded, the older synthesized loop takes its place: a ~90 second pattern in 6/8 with a hand drum, a low plucked string, a breathy flute, and a soft shaker, through a generated open-plains impulse. Inside the west camp a fifth-higher copy of that synthesized line still fades in. The flute is D Dorian, mostly fifths and the octave, with several bars of silence so the wind can be heard.
 
 ## Sound effects
 

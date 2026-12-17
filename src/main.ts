@@ -314,6 +314,27 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + delta * t;
 }
 
+function chaseFrame(dist: number): { x: number; y: number; z: number; ax: number; ay: number; az: number } {
+  const lookH = visual ? THREE.MathUtils.clamp(visual.height * 0.62, 0.9, 1.7) : 1.3;
+  const hDist = Math.cos(pitch) * dist;
+  const behind = camYaw + shotOffset;
+  // Right shoulder. Shift scales with distance so the body stays the same
+  // fraction left of center at every zoom and while the camera orbits.
+  const shoulder = dist * 0.055;
+  const rx = Math.cos(behind) * shoulder;
+  const rz = -Math.sin(behind) * shoulder;
+  const x = player.x + Math.sin(behind) * hDist + rx;
+  const z = player.z + Math.cos(behind) * hDist + rz;
+  const y = Math.max(player.y + lookH + Math.sin(pitch) * dist, terrainHeight(x, z) + 0.45);
+  return { x, y, z, ax: player.x + rx, ay: player.y + lookH + dist * 0.018, az: player.z + rz };
+}
+
+function snapChase(): void {
+  const frame = chaseFrame(camDist);
+  camera.position.set(frame.x, frame.y, frame.z);
+  camera.lookAt(frame.ax, frame.ay, frame.az);
+}
+
 function settleLobby(id: string): void {
   const moved = Math.hypot(player.x - lobbyAnchor.x, player.z - lobbyAnchor.z);
   if (moved > 1.5) return;
@@ -326,11 +347,7 @@ function settleLobby(id: string): void {
   camYaw = spot.camYaw;
   player.yaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
   lobbyAnchor = { x: spot.x, z: spot.z };
-  camera.position.set(
-    player.x + Math.sin(camYaw) * 6.9,
-    player.y + 2.2,
-    player.z + Math.cos(camYaw) * 6.9,
-  );
+  snapChase();
 }
 
 function spawnVisual(): void {
@@ -694,19 +711,11 @@ function updatePlayer(dt: number): void {
   playerGroup.position.set(player.x, player.y, player.z);
   playerGroup.rotation.y = player.yaw;
 
-  const lookH = visual ? THREE.MathUtils.clamp(visual.height * 0.62, 0.9, 1.7) : 1.3;
-  const dist = camDist;
-  const hDist = Math.cos(pitch) * dist;
-  const behind = camYaw + shotOffset;
-  camDesired.set(
-    player.x + Math.sin(behind) * hDist,
-    player.y + lookH + Math.sin(pitch) * dist,
-    player.z + Math.cos(behind) * hDist,
-  );
-  camDesired.y = Math.max(camDesired.y, terrainHeight(camDesired.x, camDesired.z) + 0.45);
+  const frame = chaseFrame(camDist);
+  camDesired.set(frame.x, frame.y, frame.z);
   const follow = 1 - Math.exp(-10 * dt);
   camera.position.lerp(camDesired, follow);
-  camera.lookAt(player.x, player.y + lookH, player.z);
+  camera.lookAt(frame.ax, frame.ay, frame.az);
   audio.setListener(
     { x: camera.position.x, y: camera.position.y, z: camera.position.z },
     { x: right.x, y: 0, z: right.z },
@@ -1128,11 +1137,7 @@ const debug = {
     const lookX = -Math.sin(yaw);
     const lookZ = -Math.cos(yaw);
     player.yaw = Math.atan2(lookX, lookZ);
-    camera.position.set(
-      x + Math.sin(yaw) * 6.9,
-      player.y + 2.4,
-      z + Math.cos(yaw) * 6.9,
-    );
+    snapChase();
   },
   get characterId() { return selected; },
   clips: (id: CharId) => rigs?.[id].clips.map((c) => c.name) ?? [],

@@ -863,6 +863,100 @@ def add_highland(arm, p, mat, parts):
     add_cloak(p, mat, parts)
 
 
+def add_brawler(arm, p, mat, parts):
+    add_humanoid(arm, p, mat, parts, "tusker")
+    # Two tusks from the snout.
+    front = Vector((0.0, -p["head_r"] * 0.85, p["head_z"] + 0.02))
+    for i, sx in enumerate((-1.0, 1.0)):
+        add_loft(
+            f"tusk_{i}",
+            [front + Vector((sx * 0.03, 0, -0.01)), front + Vector((sx * 0.05, -0.06, -0.08))],
+            [(0.018, 0.014), (0.006, 0.005)],
+            "head",
+            "bone",
+            mat,
+            parts,
+            segs=5,
+        )
+    # A patched hide vest over the chest.
+    add_sphere(
+        "vest",
+        Vector((0, -p["torso_r"] * 0.55, (p["chest_z"] + p["spine_z"]) * 0.5)),
+        p["torso_r"] * 0.85,
+        "chest",
+        "leather",
+        mat,
+        parts,
+        scale=(1.35, 0.45, 1.05),
+        u=10,
+        v=8,
+    )
+    add_loft(
+        "belt",
+        ring_points(p["hip_x"] * 1.7, p["torso_r"] * 0.95, p["hip_z"] + 0.01, 12),
+        [(0.022, 0.016)] * 12,
+        "hips",
+        "leather",
+        mat,
+        parts,
+        segs=6,
+        closed=True,
+        cap=False,
+    )
+    for i, ang in enumerate((0.4, 1.2, 2.2, 4.0, 5.1)):
+        add_loft(
+            f"spike_{i}",
+            [
+                Vector((math.cos(ang) * p["hip_x"] * 1.5, math.sin(ang) * p["torso_r"] * 0.8, p["hip_z"])),
+                Vector((math.cos(ang) * p["hip_x"] * 2.3, math.sin(ang) * p["torso_r"] * 1.35, p["hip_z"] + 0.04)),
+            ],
+            [(0.016, 0.012), (0.004, 0.004)],
+            "hips",
+            "bone",
+            mat,
+            parts,
+            segs=4,
+        )
+    for i in range(14):
+        t = i / 13.0
+        side = -1 if i % 2 == 0 else 1
+        origin = Vector((
+            side * (0.02 + (i % 3) * 0.025),
+            0.08 + t * 0.06,
+            p["hip_z"] + 0.05 + t * (p["head_z"] - p["hip_z"] - 0.05),
+        ))
+        length = 0.12 + (0.14 if 4 <= i <= 9 else 0.0) + (i % 4) * 0.015
+        lift = 0.55 + (0.35 if i % 3 == 0 else 0.0)
+        add_loft(
+            f"quill_{i}",
+            [origin, origin + Vector((side * 0.04, 0.35, lift)) * length],
+            [(0.022, 0.016), (0.004, 0.004)],
+            "quill",
+            "quill",
+            mat,
+            parts,
+            segs=5,
+        )
+    hand_head, hand_tail = bone_ends(arm, "hand.R")
+    club_dir = Vector((0.08, -1.0, -0.2)).normalized()
+    handle_end = hand_tail + club_dir * 0.42
+    add_loft(
+        "club",
+        [hand_tail, hand_tail + club_dir * 0.18, handle_end, handle_end + club_dir * 0.1],
+        [(0.028, 0.024), (0.04, 0.034), (0.09, 0.08), (0.05, 0.045)],
+        "hand.R",
+        "wood",
+        mat,
+        parts,
+        segs=8,
+        slot=(1, 2),
+    )
+    for i in range(4):
+        ang = i / 4.0 * math.tau
+        stud = handle_end + club_dir * 0.06 + Vector((math.cos(ang) * 0.07, 0, math.sin(ang) * 0.06))
+        add_sphere(f"club_stud_{i}", stud, 0.016, "hand.R", "bone", mat, parts, u=5, v=4)
+
+
 def join_tagged(parts):
     parts = [p for p in parts if p is not None]
     if not parts:

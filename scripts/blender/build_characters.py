@@ -1179,35 +1179,23 @@ def build_bristle():
         parent="spine",
     ))
     arm = build_armature(bones)
-    mat = make_material("bristle", {
-        "skin": (0.64, 0.48, 0.40),
-        "leather": (0.48, 0.30, 0.20),
-        "bone": (0.82, 0.74, 0.58),
-        "cloth": (0.50, 0.28, 0.18),
-        "wood": (0.46, 0.30, 0.16),
+    palette = {
+        "skin": (0.68, 0.5, 0.4),
+        "leather": (0.46, 0.28, 0.16),
+        "bone": (0.84, 0.74, 0.56),
+        "cloth": (0.5, 0.28, 0.16),
+        "wood": (0.5, 0.32, 0.16),
         "dark": (0.14, 0.09, 0.08),
-        "hide": (0.55, 0.34, 0.20),
-        "horn": (0.32, 0.20, 0.14),
-        "quill": (0.18, 0.11, 0.09),
-        "metal": (0.45, 0.38, 0.28),
-        "scale": (0.50, 0.36, 0.28),
-        "belly": (0.72, 0.58, 0.46),
-    })
+        "hide": (0.58, 0.34, 0.18),
+        "horn": (0.36, 0.22, 0.14),
+        "quill": (0.32, 0.2, 0.12),
+        "metal": (0.5, 0.42, 0.28),
+        "eye": (0.1, 0.06, 0.05),
+        "catch": (0.96, 0.93, 0.86),
+    }
+    mat = organic.make_paint_material("bristle")
     parts = []
-    add_humanoid_body(arm, p, mat, parts, "skin", "leather")
-    # Quill ridge.
-    for i in range(8):
-        t = i / 7.0
-        origin = (0.0, 0.10 + t * 0.08, p["hip_z"] + 0.08 + t * (p["head_z"] - p["hip_z"]))
-        direction = (0.0, 0.55, 0.85 - t * 0.3)
-        length = 0.18 + (0.16 if 2 <= i <= 5 else 0.0)
-        parts.append(add_cone(f"quill_{i}", origin, direction, 0.035, length, "quill", "quill", mat, segs=5))
-    # Club held in the right hand, weighted to that hand so the swing carries it.
-    hand_head, hand_tail = bone_pair(arm, "hand.R")
-    club_dir = Vector((0.05, -1.0, -0.25)).normalized()
-    handle_end = hand_tail + club_dir * 0.48
-    parts.append(add_tube("club_handle", hand_tail, handle_end, 0.035, 0.04, "hand.R", "wood", mat, segs=5))
-    parts.append(add_sphere("club_head", handle_end + club_dir * 0.08, 0.09, "hand.R", "wood", mat, scale=(1.0, 1.15, 1.0), u=7, v=5))
+    organic.add_brawler(arm, p, mat, parts)
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("quill", "quill", "tail"),))
     add_humanoid_side(rig)
@@ -1246,6 +1234,7 @@ def build_bristle():
         ["foot.L", "foot.R"],
         poses,
         {"idle": 40, "walk": 26, "run": 14, "attack": 16, "hit": 12},
+        surface={"palette": palette, "style": "tusker", "name": "bristle"},
     )
 
 

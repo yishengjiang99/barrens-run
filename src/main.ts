@@ -10,8 +10,10 @@ import {
 import { SavannaAudio, type SfxId } from './audio';
 import { Input } from './input';
 import { RoomClient, type SfxEvent, type Snapshot } from './net';
+import { ProximityVoice } from './voice';
+import { FIRST_PUBLIC_ROOM, ROOM_CAPACITY, clientRoomAfterFull } from './rooms';
 import { computeSpatialParams } from './spatial';
-import { CAMP, HOLE, MESAS, SPAWN, resolveCollision, smoothstep, terrainHeight } from './terrain';
+import { CAMP, HOLE, MESAS, lobbySlot, lobbySpawn, resolveCollision, smoothstep, terrainHeight } from './terrain';
 import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -28,6 +30,9 @@ const roomLabel = document.getElementById('room-label') as HTMLDivElement;
 const promptEl = document.getElementById('prompt') as HTMLDivElement;
 const toastEl = document.getElementById('toast') as HTMLDivElement;
 const muteBtn = document.getElementById('mute') as HTMLButtonElement;
+const micBtn = document.getElementById('mic') as HTMLButtonElement;
+const micNote = document.getElementById('mic-note') as HTMLParagraphElement;
+const micLive = document.getElementById('mic-live') as HTMLSpanElement;
 const namesEl = document.getElementById('names') as HTMLDivElement;
 const mapEl = document.getElementById('map') as HTMLCanvasElement;
 const NAME_KEY = 'dryreach-name';
@@ -38,7 +43,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.22;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
 const scene = new THREE.Scene();
 scene.background = null;
@@ -64,19 +69,23 @@ const world: WorldHandles = buildWorld(scene, sun);
 const input = new Input(canvas);
 const audio = new SavannaAudio();
 const net = new RoomClient();
+const voice = new ProximityVoice(audio, () => net.linkIds());
 
+const bootSeat = lobbySpawn(crypto.getRandomValues(new Uint32Array(1))[0] % 6);
 const player = {
-  x: SPAWN.x,
-  y: terrainHeight(SPAWN.x, SPAWN.z),
-  z: SPAWN.z,
-  yaw: Math.PI,
+  x: bootSeat.x,
+  y: terrainHeight(bootSeat.x, bootSeat.z),
+  z: bootSeat.z,
+  yaw: 0,
   vy: 0,
   grounded: true,
 };
 const playerGroup = new THREE.Group();
 scene.add(playerGroup);
 
-let camYaw = 0;
+let camYaw = bootSeat.camYaw;
+let lobbyAnchor = { x: bootSeat.x, z: bootSeat.z };
+player.yaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
 let pitch = 0.34;
 let selected: CharId = 'outrunner';
 let displayName = localStorage.getItem(NAME_KEY) || 'Walker 1';
@@ -84,6 +93,14 @@ nameInput.value = displayName;
 let menuOpen = true;
 let started = false;
 let connectedRoom: string | null = null;
+/** True when the player chose a code (hash, Create, or Join). Empty means the public chain. */
+let explicitRoom = false;
+/** Next public room to try. Advances PUB1 → PUB2 when a room is full. */
+let publicCode = FIRST_PUBLIC_ROOM;
+let roomFull = false;
+/** Extra yaw on the chase camera so a run reads from a back quarter, not dead center. */
+let shotOffset = 0;
+let camDist = 6.9;
 let drawCalls = 0;
 let promptText: string | null = null;
 let stepPhase = 0;
@@ -134,8 +151,34 @@ net.onSnap = (snap) => {
   if (body.snaps.length > 24) body.snaps.shift();
   body.last = performance.now();
 };
-net.onLeave = (id) => removeRemote(id);
-net.onRole = () => updateRoomLabel();
+net.onLeave = (id) => {
+  removeRemote(id);
+  voice.dropPeer(id);
+};
+net.onPeerReady = (peer) => voice.attachPeer(peer, net.myId);
+net.onPeerGone = () => voice.detachPeer();
+net.onLink = (id) => voice.notePeer(id);
+net.onRole = (role) => {
+  updateRoomLabel();
+  if ((role === 'host' || role === 'member') && net.myId && net.myId !== 'local') settleLobby(net.myId);
+};
+net.onCensus = () => updateRoomLabel();
+net.onRoomFull = (room) => {
+  const decision = clientRoomAfterFull(room, explicitRoom, ROOM_CAPACITY);
+  if (!decision.advanced) {
+    roomFull = true;
+    showToast(`${room} is full (${ROOM_CAPACITY} travelers).`);
+    bootStatus.textContent = `${room} is full.`;
+    roomLabel.textContent = `${room} · full`;
+    window.setTimeout(() => net.stop(), 0);
+    return;
+  }
+  publicCode = decision.code;
+  roomFull = false;
+  showToast(`${room} is full. Joining ${decision.code}.`);
+  bootStatus.textContent = `${room} is full. Joining ${decision.code}.`;
+  window.setTimeout(() => joinRoom(decision.code, false), 40);
+};
 const sfxReceived: SfxEvent[] = [];
 let sfxSeq = 1;
 net.onSfx = (event) => {
@@ -170,10 +213,29 @@ function shareLink(code: string): string {
   return url.toString();
 }
 
-function showRoom(code: string): void {
+function showRoom(code: string, count: number | null = null): void {
   roomInfo.hidden = false;
-  roomCodeEl.textContent = code;
-  shareEl.textContent = shareLink(code);
+  roomCodeEl.textContent = count != null && count > 0 ? `${code} · ${count}/${ROOM_CAPACITY}` : code;
+  shareEl.textContent = explicitRoom
+    ? shareLink(code)
+    : 'Shared savanna. When a room holds 6, the next traveler opens the next one.';
+}
+
+function joinRoom(code: string, explicit: boolean): void {
+  explicitRoom = explicit;
+  roomFull = false;
+  connectedRoom = code;
+  if (explicit) {
+    codeInput.value = code;
+    location.hash = `room=${code}`;
+  } else if (readHash()) {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+  }
+  net.stop();
+  for (const id of [...remotes.keys()]) removeRemote(id);
+  net.start(code, selected, displayName);
+  showRoom(code, 1);
+  updateRoomLabel();
 }
 
 function currentRoom(): string | null {
@@ -204,11 +266,42 @@ function dampAngle(current: number, target: number, lambda: number, dt: number):
   return current + delta * (1 - Math.exp(-lambda * dt));
 }
 
+function lerpAnimTime(a: number, b: number, u: number, duration: number): number {
+  if (!(duration > 0)) return b;
+  let delta = b - a;
+  const half = duration * 0.5;
+  if (delta > half) delta -= duration;
+  if (delta < -half) delta += duration;
+  let time = a + delta * u;
+  time %= duration;
+  if (time < 0) time += duration;
+  return time;
+}
+
 function lerpAngle(a: number, b: number, t: number): number {
   let delta = b - a;
   while (delta > Math.PI) delta -= Math.PI * 2;
   while (delta < -Math.PI) delta += Math.PI * 2;
   return a + delta * t;
+}
+
+function settleLobby(id: string): void {
+  const moved = Math.hypot(player.x - lobbyAnchor.x, player.z - lobbyAnchor.z);
+  if (moved > 1.5) return;
+  const spot = lobbySpawn(lobbySlot(id));
+  player.x = spot.x;
+  player.z = spot.z;
+  player.y = terrainHeight(spot.x, spot.z);
+  player.grounded = true;
+  player.vy = 0;
+  camYaw = spot.camYaw;
+  player.yaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
+  lobbyAnchor = { x: spot.x, z: spot.z };
+  camera.position.set(
+    player.x + Math.sin(camYaw) * 6.9,
+    player.y + 2.2,
+    player.z + Math.cos(camYaw) * 6.9,
+  );
 }
 
 function spawnVisual(): void {
@@ -275,7 +368,8 @@ function updateRemotes(): void {
       a.s.position[2] + (b.s.position[2] - a.s.position[2]) * u,
     );
     body.group.rotation.y = lerpAngle(a.s.yaw, b.s.yaw, u);
-    const animTime = a.s.animTime + (b.s.animTime - a.s.animTime) * u;
+    const clip = body.visual.actions[b.s.anim]?.getClip();
+    const animTime = lerpAnimTime(a.s.animTime, b.s.animTime, u, clip?.duration ?? 0);
     body.visual.applyRemote(b.s.anim, animTime);
   }
 }
@@ -371,6 +465,7 @@ function updatePrompt(): void {
   promptText = near ? `F  ${near.name}` : null;
   promptEl.hidden = !promptText;
   promptEl.textContent = promptText ?? '';
+  document.getElementById('btn-use')?.classList.toggle('ready', !!near);
 }
 
 function updatePlayer(dt: number): void {
@@ -386,7 +481,12 @@ function updatePlayer(dt: number): void {
   move.addScaledVector(right, axis.strafe);
   const moving = move.lengthSq() > 1e-4;
   if (moving) move.normalize();
-  const speed = !moving ? 0 : axis.run ? 9.2 : 4.8;
+  // W is a brisk run. Shift is the same clip, faster. A light stick still walks.
+  const stick = Math.hypot(axis.forward, axis.strafe);
+  const sprint = moving && axis.run;
+  const gait: ClipName = !moving ? 'idle' : sprint || stick >= 0.48 ? 'run' : 'walk';
+  const gaitRate = gait === 'run' ? (sprint ? 1.58 : 1) : 1;
+  const speed = gait === 'run' ? (sprint ? 12.4 : 7.5) : gait === 'walk' ? 3.5 : 0;
   const resolved = resolveCollision(player.x + move.x * speed * dt, player.z + move.z * speed * dt, 0.42);
   player.x = resolved.x;
   player.z = resolved.z;
@@ -420,12 +520,13 @@ function updatePlayer(dt: number): void {
   playerGroup.rotation.y = player.yaw;
 
   const lookH = visual ? THREE.MathUtils.clamp(visual.height * 0.62, 0.9, 1.7) : 1.3;
-  const dist = 6.9;
+  const dist = camDist;
   const hDist = Math.cos(pitch) * dist;
+  const behind = camYaw + shotOffset;
   camDesired.set(
-    player.x + Math.sin(camYaw) * hDist,
+    player.x + Math.sin(behind) * hDist,
     player.y + lookH + Math.sin(pitch) * dist,
-    player.z + Math.cos(camYaw) * hDist,
+    player.z + Math.cos(behind) * hDist,
   );
   camDesired.y = Math.max(camDesired.y, terrainHeight(camDesired.x, camDesired.z) + 0.45);
   const follow = 1 - Math.exp(-10 * dt);
@@ -442,14 +543,13 @@ function updatePlayer(dt: number): void {
   sun.target.position.set(player.x, player.y + 1, player.z);
 
   if (visual) {
-    const gait: ClipName = !moving ? 'idle' : axis.run ? 'run' : 'walk';
     if (input.attackQueued) {
       visual.attack();
       audio.unlock();
       emitSfx(`attack_${selected}` as SfxId, player.x, player.y + 1.1, player.z);
     }
     input.attackQueued = false;
-    visual.updateLocal(dt, gait);
+    visual.updateLocal(dt, gait, gaitRate);
     footfalls(gait);
   } else {
     input.attackQueued = false;
@@ -495,11 +595,15 @@ function updateRoomLabel(): void {
     roomLabel.textContent = 'Solo';
     return;
   }
-  const others = remotes.size;
-  const who = net.role === 'host' ? 'host' : 'guest';
-  roomLabel.textContent = others
-    ? `Room ${code} · ${who} · ${others + 1} in the grass`
-    : `Room ${code} · ${who}`;
+  if (roomFull) {
+    roomLabel.textContent = `${code} · full`;
+    if (menuOpen) roomCodeEl.textContent = `${code} · full`;
+    return;
+  }
+  const count = Math.max(1, net.occupants);
+  const label = `${code} · ${count}/${ROOM_CAPACITY}`;
+  roomLabel.textContent = label;
+  if (menuOpen) roomCodeEl.textContent = label;
 }
 
 function drawMap(): void {
@@ -558,10 +662,11 @@ function drawMap(): void {
 
 function updateNames(): void {
   const nodes = [...namesEl.querySelectorAll<HTMLDivElement>('.nameplate')];
-  const rows: { name: string; x: number; y: number; z: number }[] = [];
+  const rows: { name: string; speaking: boolean; x: number; y: number; z: number }[] = [];
   if (visual && !menuOpen) {
     rows.push({
       name: displayName,
+      speaking: voice.snapshot().speaking,
       x: player.x,
       y: player.y + visual.height + 0.28,
       z: player.z,
@@ -569,6 +674,7 @@ function updateNames(): void {
     for (const body of remotes.values()) {
       rows.push({
         name: body.name,
+        speaking: voice.remoteSpeaking(body.id),
         x: body.group.position.x,
         y: body.group.position.y + body.visual.height + 0.28,
         z: body.group.position.z,
@@ -596,6 +702,7 @@ function updateNames(): void {
     }
     el.hidden = false;
     el.textContent = row.name;
+    el.classList.toggle('speaking', row.speaking);
     el.style.left = `${(projected.x * 0.5 + 0.5) * w}px`;
     el.style.top = `${(-projected.y * 0.5 + 0.5) * h}px`;
   });
@@ -604,7 +711,7 @@ function updateNames(): void {
 function resize(): void {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
@@ -655,19 +762,35 @@ function renderGame(): void {
   updateNames();
 }
 
+function syncMic(): void {
+  const snap = voice.snapshot();
+  micBtn.setAttribute('aria-pressed', snap.state === 'live' ? 'true' : 'false');
+  document.getElementById('btn-mic')?.setAttribute('aria-pressed', snap.state === 'live' ? 'true' : 'false');
+  micBtn.classList.toggle('speaking', snap.speaking);
+  document.getElementById('btn-mic')?.classList.toggle('speaking', snap.speaking);
+  micBtn.classList.toggle('denied', snap.state === 'denied' || snap.state === 'missing');
+  micLive.hidden = !snap.speaking;
+  micNote.hidden = !snap.note;
+  micNote.textContent = snap.note ?? '';
+}
+
 function openMenu(): void {
   menuOpen = true;
   menuEl.hidden = false;
   hudEl.hidden = true;
+  document.body.classList.add('menu-open');
   input.keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
+  updateRoomLabel();
 }
 
 function beginPlay(): void {
   displayName = (nameInput.value.trim() || 'Walker 1').slice(0, 24);
   localStorage.setItem(NAME_KEY, displayName);
   nameInput.value = displayName;
-  const room = currentRoom();
+  const typed = currentRoom();
+  const explicit = typed != null;
+  const room = typed ?? publicCode;
   input.jumpQueued = false;
   input.attackQueued = false;
   input.interactQueued = false;
@@ -675,23 +798,24 @@ function beginPlay(): void {
   if (!started) {
     started = true;
     spawnVisual();
+    explicitRoom = explicit;
+    roomFull = false;
     connectedRoom = room;
+    if (explicit) location.hash = `room=${room}`;
+    else if (readHash()) history.replaceState(null, '', `${location.pathname}${location.search}`);
     net.start(room, selected, displayName);
+    showRoom(room, 1);
   } else {
     if (spawned !== selected) spawnVisual();
     net.setProfile(selected, displayName);
-    if (room !== connectedRoom) {
-      net.stop();
-      for (const id of [...remotes.keys()]) removeRemote(id);
-      connectedRoom = room;
-      net.start(room, selected, displayName);
-    }
+    if (room !== connectedRoom || explicit !== explicitRoom) joinRoom(room, explicit);
   }
   menuOpen = false;
   menuEl.hidden = true;
   hudEl.hidden = false;
   updateRoomLabel();
   audio.unlock();
+  document.body.classList.remove('menu-open');
   input.requestLock();
 }
 
@@ -769,6 +893,32 @@ const debug = {
   ],
   get room() { return connectedRoom; },
   get netRole() { return net.role; },
+  get occupants() { return net.occupants; },
+  voice: () => voice.snapshot(),
+  toggleMic: () => voice.toggle().then(() => syncMic()),
+  animState: () => {
+    const clip = visual?.current ?? 'idle';
+    const action = visual?.actions[clip];
+    return {
+      clip,
+      weight: action?.getEffectiveWeight() ?? 0,
+      time: action?.time ?? 0,
+      timeScale: action?.getEffectiveTimeScale() ?? 1,
+      duration: action?.getClip().duration ?? 0,
+      locomotion: visual?.locomotion ?? 'idle',
+    };
+  },
+  poseSample: () => visual?.poseSample() ?? [],
+  setShotOffset: (offset: number) => { shotOffset = offset; },
+  setCamDist: (dist: number) => { camDist = dist; },
+  switchCharacter: (id: CharId) => {
+    selectCharacter(id);
+    spawnVisual();
+    net.setProfile(id, displayName);
+  },
+  receiveFull: (room?: string) => net.receiveFull(room || connectedRoom || FIRST_PUBLIC_ROOM),
+  rollPublicRoom: (room: string, explicit: boolean) => clientRoomAfterFull(room, explicit, ROOM_CAPACITY),
+  leave: () => { net.stop(); },
   preview: () => [...previews.values()].map((p) => ({
     id: p.id,
     clip: p.visual.current,
@@ -811,6 +961,8 @@ document.querySelectorAll<HTMLButtonElement>('.card').forEach((card) => {
 
 document.getElementById('create')?.addEventListener('click', () => {
   const code = makeCode();
+  explicitRoom = true;
+  roomFull = false;
   codeInput.value = code;
   location.hash = `room=${code}`;
   showRoom(code);
@@ -821,6 +973,8 @@ document.getElementById('join')?.addEventListener('click', () => {
     bootStatus.textContent = 'Room codes are 4 letters.';
     return;
   }
+  explicitRoom = true;
+  roomFull = false;
   codeInput.value = code;
   location.hash = `room=${code}`;
   showRoom(code);
@@ -833,11 +987,36 @@ nameInput.addEventListener('change', () => {
 enterBtn.addEventListener('click', () => {
   beginPlay();
 });
+function syncMute(): void {
+  muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
+  muteBtn.textContent = audio.muted ? '♪' : '♫';
+  const touchMute = document.getElementById('btn-mute');
+  touchMute?.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
+  if (touchMute) touchMute.textContent = audio.muted ? '♪' : '♫';
+}
+
 muteBtn.addEventListener('click', () => {
   audio.unlock();
   audio.toggleMute();
-  muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
-  muteBtn.textContent = audio.muted ? '♪' : '♫';
+  syncMute();
+});
+micBtn.addEventListener('click', () => {
+  void voice.toggle().then(() => syncMic()).catch(() => syncMic());
+});
+document.getElementById('btn-mic')?.addEventListener('click', () => {
+  void voice.toggle().then(() => syncMic()).catch(() => syncMic());
+});
+document.getElementById('btn-menu')?.addEventListener('click', () => {
+  if (started && !menuOpen) openMenu();
+});
+document.getElementById('btn-run')?.addEventListener('click', () => {
+  const on = input.toggleRun();
+  document.getElementById('btn-run')?.setAttribute('aria-pressed', on ? 'true' : 'false');
+});
+document.getElementById('btn-mute')?.addEventListener('click', () => {
+  audio.unlock();
+  audio.toggleMute();
+  syncMute();
 });
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started && !menuOpen) {
@@ -846,25 +1025,41 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.target instanceof HTMLInputElement) return;
+  if (e.code === 'KeyV' && !e.repeat) {
+    void voice.toggle().then(() => syncMic()).catch(() => syncMic());
+  }
   if (e.code === 'KeyM' && !e.repeat) {
     audio.unlock();
     audio.toggleMute();
-    muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
-    muteBtn.textContent = audio.muted ? '♪' : '♫';
+    syncMute();
   }
 });
 document.addEventListener('pointerlockchange', () => {
+  if (input.coarse) return;
   if (!document.pointerLockElement && started && !menuOpen) openMenu();
 });
 canvas.addEventListener('click', () => {
   if (!menuOpen) input.requestLock();
 });
+canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+window.addEventListener('gesturestart', (e: Event) => e.preventDefault());
 
 const hashed = readHash();
 if (hashed) {
+  explicitRoom = true;
   codeInput.value = hashed;
   showRoom(hashed);
+} else {
+  explicitRoom = false;
+  showRoom(publicCode);
 }
+document.body.classList.toggle('touch', input.coarse);
+document.body.classList.add('menu-open');
+if (input.coarse) {
+  const hint = document.querySelector('.hint');
+  if (hint) hint.textContent = 'Stick moves · push hard or Run to sprint · drag the right side to look · Menu pauses';
+}
+window.addEventListener('beforeunload', () => net.stop());
 
 let last = performance.now();
 function frame(now: number): void {
@@ -874,6 +1069,16 @@ function frame(now: number): void {
   if (rigs && started) {
     if (!menuOpen) updatePlayer(dt);
     updateRemotes();
+    const heard = new Map<string, { x: number; y: number; z: number }>();
+    for (const body of remotes.values()) {
+      heard.set(body.id, {
+        x: body.group.position.x,
+        y: body.group.position.y + body.visual.height * 0.7,
+        z: body.group.position.z,
+      });
+    }
+    audio.updateVoices(heard);
+    syncMic();
     audio.tick();
     sendAcc += dt;
     if (sendAcc >= 1 / 15) {
@@ -892,7 +1097,9 @@ loadRigs().then((loaded) => {
   rigs = loaded;
   setupPreviews(loaded);
   enterBtn.disabled = false;
-  bootStatus.textContent = 'Four bodies are ready.';
+  bootStatus.textContent = explicitRoom
+    ? 'Four bodies are ready.'
+    : `Four bodies are ready. Enter the grass to join ${publicCode}.`;
 }).catch((err: unknown) => {
   bootStatus.textContent = 'A body failed to arrive.';
   console.error(err);

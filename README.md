@@ -6,14 +6,15 @@ Live site (after the GitHub Pages workflow runs on `main`): <https://yishengjian
 
 ## Play
 
-- **W / ArrowUp** moves along the camera’s forward. **S / ArrowDown** moves back.
+- **W / ArrowUp** runs along the camera’s forward. **S / ArrowDown** runs back. A light touch on the stick still walks.
 - **A / ArrowLeft** strafes left on screen. **D / ArrowRight** strafes right on screen. These are strafes, not a tank turn.
 - **Mouse X** yaws the chase camera. **Mouse Y** pitches it, clamped so the camera cannot flip over.
 - The body turns smoothly toward the move direction. Hold the **right mouse button** to look around without turning the body.
-- **Left mouse** attacks. **Shift** runs. **Space** is a short hop (no double jump).
+- **Left mouse** attacks. **Shift** sprints: the same `run` clip, played faster, at a quicker ground speed. **Space** is a short hop (no double jump).
+- **V** or the **Mic** button shares your microphone with people standing near you. The button is at least 44×44 px. Music mute does not silence voice.
 - **F** uses a camp object or chest within 2.5 m: the camp banner, the hide drum, the water sack, and three chests. A prompt shows the object’s name when you are close enough.
 - **Esc** releases the mouse and opens the menu. **M** or the speaker button mutes the music only. Footsteps and other effects keep playing.
-- Touch: the left stick moves, a drag on the right looks, and the Jump / Use / Strike buttons are at least 44×44 px.
+- Touch: the left stick is anchored under your thumb. A light push walks, and pushing past about three quarters of the pad (or the **Run** button) sprints. Drag the right side to look. **Jump**, **Use**, **Strike**, **Mic**, music, and **Menu** sit in a thumb cluster at least 48 px tall. Phones do not use pointer lock; **Enter the grass** starts play on that tap and unlocks audio. The HUD keeps clear of the notch and the home bar.
 - Keys are tracked by `event.code` and cleared when the window blurs. The frame step is capped at 0.05 s.
 
 Click the scene (or **Enter the grass**) to lock the pointer and start the music.
@@ -37,11 +38,17 @@ npm run preview
 
 ## Multiplayer
 
-Rooms hold 2 to 6 travelers. There are no accounts. Each person picks a character (two people may pick the same rig) and a name. The name defaults to `Walker 1`, can be edited in the menu, and is stored in `localStorage`.
+Rooms hold up to 6 travelers. There are no accounts. Each person picks a character (two people may pick the same rig) and a name. The name defaults to `Walker 1`, can be edited in the menu, and is stored in `localStorage`.
+
+Opening the page with no `#room=` hash joins the shared savanna. **Enter the grass** tries `PUB1` first. If nobody is hosting it, you claim `PUB1`. If it is already up, you connect and ask to join. The menu and the HUD show the room as `PUB1 · 2/6`.
+
+When the host already has 6 players it answers `full`. The joiner drops that socket and tries `PUB2`, then `PUB3`, and so on (after `PUB9` the codes stay four letters: `PU10`, `PU11`, …). The first room with an open slot is the one you stay in. You do not have to type a code to end up with everyone else.
+
+Private rooms still work:
 
 1. **Create room** makes a 4-letter code such as `K7QH` and puts it in the URL hash: `#room=K7QH`.
-2. **Join room**, or open a shared link, fills that code. **Enter the grass** connects.
-3. Solo play needs no code. If you are alone in a room, the world still runs.
+2. **Join room**, or open a shared link, fills that code. **Enter the grass** connects, and a full private room does not roll into the public chain.
+3. An explicit `#room=PUB1` stays on `PUB1` even when it is full. Only the no-code visit walks the public chain.
 
 Signaling uses the public PeerJS broker (`0.peerjs.com`, TLS, port 443).
 
@@ -49,6 +56,15 @@ Signaling uses the public PeerJS broker (`0.peerjs.com`, TLS, port 443).
 - If the id is taken, the joiner opens a random id `drm` + room + 6 characters and connects to the host.
 - The host relays a roster (`hello` carries id, character, and name). The joiner then dials every other peer, so the room becomes a full WebRTC mesh. Snapshots are sent on those data channels, not through the broker.
 - Your own body is client-authoritative. About 15 times a second you send `id`, `characterId`, `name`, `position`, `yaw`, `anim`, `animTime`, and `attacking`.
+- The same mesh carries proximity voice. The peer with the lower id calls the other with `peer.call`. Until you turn the mic on, that call is answered with a silent stream, so you can already hear anyone nearby. Enabling the mic replaces the outgoing track. A closed peer drops the call and its audio nodes.
+
+## Proximity voice
+
+Voice is off until you ask for it. **V** or **Mic** calls `getUserMedia` with echo cancellation, noise suppression, and auto gain. Joining the grass never opens a permission prompt, and someone without a microphone can still hear the people next to them. Turning the mic off sets `track.enabled` to false. A denied or missing microphone shows a short note and does not throw.
+
+Each remote voice goes through its own graph, not the music mute: distance lowpass, then a left and a right delay and gain, then a stereo merger. The mix is `computeVoiceSpatialParams`. You are at full volume within 4 m. Level falls off through 38 m and is silent past 45 m. A speaker on your left delays the right ear (and the other way around), and the far ear is a little quieter. The level is eased with `setTargetAtTime` so walking past someone does not click. A small mark lights on your mic button and beside a nameplate while that voice is actually making sound.
+
+Chromium only feeds a `MediaStream` into WebAudio if the stream is also attached to an `<audio>` element. Those elements are muted, so you hear the spatialized bus and not a second dry copy.
 - Everyone else is drawn by interpolating the last two snapshots. Their `AnimationMixer` is driven only by `anim` and `animTime` from those snapshots.
 - A closed link is retried a few times. A peer who stops sending is removed within 3 seconds. Refreshing one page does not tear down the others; the old id drops out and the new page joins again.
 
@@ -65,7 +81,7 @@ Blender files (saved by `scripts/blender/build_characters.py`):
 
 Runtime files: `public/models/outrunner.glb`, `plainswalker.glb`, `bristle.glb`, `strider.glb`.
 
-Each `.glb` is one skinned mesh, one armature, one packed procedural texture, and five clips named exactly `idle`, `walk`, `run`, `attack`, and `hit`. `walk` and `run` are in-place (no root travel). Rebuild with Blender 4.2 LTS:
+Each `.glb` is one skinned mesh, one armature, one packed procedural texture, and five clips named exactly `idle`, `walk`, `run`, `attack`, and `hit`. `walk` and `run` are in-place (no root travel). The run is built for the chase camera, which sits about 4–7 m behind the body: a deep lean, high knee and heel kick, arms clear of the torso, and a crisp vertical bounce. Outrunner leans into a long athletic stride, Plainswalker bounds with a swinging cloak, Bristle hunches and pumps the club arm, and Strider sprints on two avian legs with the neck, tail, and rider all in the cycle. Rebuild with Blender 4.2 LTS:
 
 ```bash
 blender --background --python scripts/blender/build_characters.py
@@ -100,13 +116,15 @@ bpy.ops.export_scene.gltf(
     export_anim_slide_to_zero=False,
     export_bake_animation=False,
 )
+# The armature stays in pose mode during that call. REST mode makes the
+# exporter write the bind pose on every frame, so walk and run never move.
 ```
 
-Scene rate is 30 fps. Each clip is also pushed to an NLA track of the same name. In the game, `THREE.AnimationMixer` crossfades `idle` → `walk` → `run` from speed. Left click plays `attack` and blends back. A remote mixer never reads the local keyboard.
+Scene rate is 30 fps. Each clip is also pushed to an NLA track of the same name. In the game, `THREE.AnimationMixer` crossfades `idle`, `walk`, and `run`. Holding **W** plays `run` at full weight (a brisk jog). **Shift** keeps `run` at full weight and raises its time scale for the sprint. A remote mixer never reads the local keyboard; it plays the `anim` and `animTime` from that peer’s snapshots, including `run`.
 
 ## The place
 
-Dryreach is a seeded 400×400 m savanna: the same height for every client. North and east are red mesas you cannot walk through. The center is a packed-earth junction with four wooden signs (Redmesa Watch, Dustspire, Salt Cistern, Thorn Hollow), a stone ring, and a dry well. West is a bristle camp (huts, drying racks, a crackling fire, banner, drum, water sack). South is a cracked riverbed and a watering hole. Eighty twisted flat-topped trees, boulders, sun-bleached bones, termite mounds, a wrecked cart, and three chests are scattered on the grass. Grass cards sway in the vertex shader. Eight ambient creatures follow baked closed paths. A north-up minimap sits in the corner.
+Dryreach is a seeded 400×400 m savanna: the same height for every client. North and east are red mesas you cannot walk through. The center is a packed-earth junction with four wooden signs (Redmesa Watch, Dustspire, Salt Cistern, Thorn Hollow), a stone ring, and a dry well. Everyone appears on a 4.5 m ring around that crossroads, between 3.5 m and 6.5 m from the hub and facing inward, so a full room is already standing together when you arrive. West is a bristle camp (huts, drying racks, a crackling fire, banner, drum, water sack). South is a cracked riverbed and a watering hole. Eighty twisted flat-topped trees, boulders, sun-bleached bones, termite mounds, a wrecked cart, and three chests are scattered on the grass. Grass cards sway in the vertex shader. Eight ambient creatures follow baked closed paths. A north-up minimap sits in the corner.
 
 Late-afternoon sun, ACES filmic grading, soft shadows, drifting dust, and reddish-ochre fog. The sky dome carries a soft sun halo. One cloud sheet drifts across that sky with amber rims, and one volumetric shaft mesh drops god rays along the sun. Both are a single draw each, so the frame stays under 80 draw calls. Clouds crossing the sun dim the shafts and the sun together. Trees, rocks, grass, bones, and mounds are instanced.
 

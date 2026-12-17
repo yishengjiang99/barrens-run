@@ -319,6 +319,7 @@ class RigAnim:
         self.fwd = {}
         self.up = {}
         self.down = {}
+        self.side = {}
         self.loc_up = {}
 
     def _point(self, bone, which):
@@ -397,12 +398,50 @@ class RigAnim:
             log(f"  weak loc {bone} {best}")
         log(f"  loc {bone} {self.loc_up[bone]}")
 
+    def calibrate_side(self, bone, probe, which="head"):
+        """Lateral axis for silhouette sway. Skips the forward axis so a twist stays a twist."""
+        if bone not in self.arm.pose.bones or probe not in self.arm.pose.bones:
+            self.side[bone] = None
+            return
+        self._enter_pose()
+        pb = self.arm.pose.bones[bone]
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler = (0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        base = self._point(probe, which)
+        scored = []
+        for axis in range(3):
+            for sign in (1.0, -1.0):
+                euler = [0.0, 0.0, 0.0]
+                euler[axis] = sign * 0.55
+                pb.rotation_euler = euler
+                bpy.context.view_layer.update()
+                p = self._point(probe, which)
+                d = p - base
+                score = abs(d.x) - abs(d.y) * 0.45 - abs(d.z) * 0.15
+                scored.append((score, axis, 1 if sign > 0 else -1))
+        pb.rotation_euler = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+        scored.sort(key=lambda item: item[0], reverse=True)
+        fwd_axis = self.fwd.get(bone)[0] if self.fwd.get(bone) else None
+        chosen = None
+        for score, axis, sign in scored:
+            if score < 0.012:
+                break
+            if axis == fwd_axis:
+                continue
+            chosen = (axis, sign)
+            break
+        self.side[bone] = chosen
+        log(f"  side {bone} -> {probe}:{which} {chosen}")
+
     def pose_from(self, specs):
         eulers = {}
         locs = {}
         for bone, spec in specs.items():
             euler = [0.0, 0.0, 0.0]
-            for key, table in (("forward", self.fwd), ("up", self.up), ("down", self.down)):
+            for key, table in (("forward", self.fwd), ("up", self.up), ("down", self.down), ("side", self.side)):
                 ang = float(spec.get(key, 0.0))
                 info = table.get(bone)
                 if info and abs(ang) > 1e-8:
@@ -481,6 +520,7 @@ def assert_inplace(arm, action, bob_bone, foot_bones):
     samples = []
     foot = {b: [] for b in foot_bones}
     foot_x = {b: [] for b in foot_bones}
+    foot_z = {b: [] for b in foot_bones}
     for frame in range(start, end + 1):
         scene.frame_set(frame)
         bpy.context.view_layer.update()
@@ -490,29 +530,37 @@ def assert_inplace(arm, action, bob_bone, foot_bones):
             p = world_point(arm, b, "head")
             foot[b].append(p.y)
             foot_x[b].append(p.x)
+            foot_z[b].append(p.z)
     x0, y0 = samples[0]
     drift = max(math.hypot(x - x0, y - y0) for x, y in samples)
     travel_y = 0.0
     travel_x = 0.0
+    travel_z = 0.0
     for b in foot_bones:
         travel_y = max(travel_y, max(foot[b]) - min(foot[b]))
         travel_x = max(travel_x, max(foot_x[b]) - min(foot_x[b]))
-    log(f"  {action.name}: drift={drift:.4f} footY={travel_y:.4f} footX={travel_x:.4f}")
+        travel_z = max(travel_z, max(foot_z[b]) - min(foot_z[b]))
+    log(f"  {action.name}: drift={drift:.4f} footY={travel_y:.4f} footX={travel_x:.4f} footZ={travel_z:.4f}")
     for track in ad.nla_tracks:
         track.mute = False
     ad.action = None
     if drift > 0.08:
         raise SystemExit(f"{action.name} is not in-place (drift {drift:.3f})")
-    if action.name in ("walk", "run") and travel_y < 0.12:
+    if action.name == "run" and (travel_y < 0.32 or travel_z < 0.08):
         raise SystemExit(
-            f"{action.name} feet do not swing forward (Y {travel_y:.3f}, X {travel_x:.3f})"
+            f"{action.name} stride is too small (Y {travel_y:.3f}, Z {travel_z:.3f})"
+        )
+    if action.name == "walk" and (travel_y < 0.18 or travel_z < 0.04):
+        raise SystemExit(
+            f"{action.name} stride is too small (Y {travel_y:.3f}, Z {travel_z:.3f})"
         )
 
 
 def export_glb(arm, mesh, path):
     if bpy.context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
-    arm.data.pose_position = "REST"
+    # REST would make the glTF sampler record the bind pose on every frame.
+    arm.data.pose_position = "POSE"
     for pb in arm.pose.bones:
         pb.rotation_mode = "XYZ"
         pb.rotation_euler = (0, 0, 0)
@@ -576,7 +624,45 @@ def inspect_glb(path):
             skinned = True
     if not skinned:
         raise SystemExit("no skinned mesh node")
+    assert_clip_moves(gltf, data, "run")
+    assert_clip_moves(gltf, data, "walk")
     return size
+
+
+def assert_clip_moves(gltf, data, clip_name):
+    """The exporter used to bake a frozen pose when the armature was in REST."""
+    jlen = struct.unpack_from("<I", data, 12)[0]
+    off = 20 + jlen
+    if off % 4:
+        off += 4 - (off % 4)
+    blen, btype = struct.unpack_from("<I4s", data, off)
+    if btype != b"BIN\x00":
+        raise SystemExit("missing BIN chunk")
+    blob = data[off + 8 : off + 8 + blen]
+    nodes = gltf.get("nodes", [])
+    anim = next(a for a in gltf.get("animations", []) if a.get("name") == clip_name)
+    best = 0.0
+    for ch in anim.get("channels", []):
+        if ch.get("target", {}).get("path") != "rotation":
+            continue
+        name = nodes[ch["target"]["node"]].get("name", "")
+        if "thigh" not in name and "foot" not in name and "upper_arm" not in name:
+            continue
+        sampler = anim["samplers"][ch["sampler"]]
+        acc = gltf["accessors"][sampler["output"]]
+        bv = gltf["bufferViews"][acc["bufferView"]]
+        start = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        count = acc["count"]
+        stride = bv.get("byteStride", 16)
+        cols = [[] for _ in range(4)]
+        for i in range(count):
+            sample = struct.unpack_from("<4f", blob, start + i * stride)
+            for k in range(4):
+                cols[k].append(sample[k])
+        best = max(best, max(max(c) - min(c) for c in cols))
+    log(f"  {clip_name} rotation span {best:.4f}")
+    if best < 0.2:
+        raise SystemExit(f"{clip_name} exported as a frozen pose (rotation span {best:.4f})")
 
 
 def save_blend(path):
@@ -722,6 +808,8 @@ def calibrate_humanoid(rig, extras=()):
         ("thigh.R", "foot.R", "head"),
         ("shin.L", "foot.L", "head"),
         ("shin.R", "foot.R", "head"),
+        ("foot.L", "foot.L", "tail"),
+        ("foot.R", "foot.R", "tail"),
     ]
     probes += list(extras)
     for bone, probe, which in probes:
@@ -730,7 +818,93 @@ def calibrate_humanoid(rig, extras=()):
     rig.calibrate_loc("hips", "hips", "head")
 
 
-def humanoid_poses(extra_fn=None):
+def add_humanoid_side(rig):
+    """Shoulder, hip, and arm sway so the chase camera (from behind) sees a wide stride."""
+    for bone, probe, which in (
+        ("spine", "shoulder.L", "head"),
+        ("chest", "shoulder.L", "head"),
+        ("hips", "thigh.L", "head"),
+        ("neck", "head", "head"),
+        ("head", "head", "tail"),
+        ("upper_arm.L", "hand.L", "head"),
+        ("upper_arm.R", "hand.R", "head"),
+        ("thigh.L", "foot.L", "head"),
+        ("thigh.R", "foot.R", "head"),
+        ("shin.L", "foot.L", "head"),
+        ("shin.R", "foot.R", "head"),
+    ):
+        rig.calibrate_side(bone, probe, which)
+
+
+def _stride(phase, style):
+    """In-place gait. Hips bob on Y only — no root travel.
+
+    The chase camera sits 4–7 m behind, so the readable motion is vertical
+    bounce, knee lift, heel kick, arms held out from the torso, and a lean.
+    """
+    s = math.sin(phase * math.tau)
+    bob = style["bob"] * (0.5 - 0.5 * math.cos(phase * math.tau * 2.0))
+
+    def bend(sign_s):
+        fwd = max(0.0, sign_s)
+        back = max(0.0, -sign_s)
+        return style["knee"] * (fwd ** 1.15) + style["kick"] * (back ** 1.2)
+
+    lean = style["lean"]
+    return {
+        # Side component kicks the knee out so the stride reads from behind.
+        "thigh.L": {"forward": style["thigh"] * s, "side": style["leg_out"] * s},
+        "thigh.R": {"forward": -style["thigh"] * s, "side": style["leg_out"] * s},
+        "shin.L": {"up": style["shin_base"] + bend(s)},
+        "shin.R": {"up": style["shin_base"] + bend(-s)},
+        "foot.L": {"forward": -style["ankle"] * s},
+        "foot.R": {"forward": style["ankle"] * s},
+        "upper_arm.L": {"forward": -style["arm"] * s, "side": style["arm_out"] * (0.25 + 0.75 * max(0.0, -s))},
+        "upper_arm.R": {"forward": style["arm_r"] * s, "side": -style["arm_out"] * (0.25 + 0.75 * max(0.0, s))},
+        "lower_arm.L": {"up": style["elbow"] * (0.4 + 0.6 * max(0.0, s))},
+        "lower_arm.R": {"up": style["elbow_r"] * (0.4 + 0.6 * max(0.0, -s))},
+        "spine": {"forward": lean + style["spine"] * s, "side": style["twist"] * s},
+        "chest": {"forward": lean * 0.85 + style["chest"] * s, "side": -style["twist"] * 1.15 * s},
+        "neck": {"forward": style["neck"] + style["neck_osc"] * s},
+        "head": {"forward": style["head_lean"] + style["head"] * s, "side": style["head_sway"] * s},
+        # Bob is a vertical location on the hips. Do not rotate that bone:
+        # a tilted local axis would walk the pelvis off the spot.
+        "hips": {"loc": bob},
+    }
+
+
+def _gait(power, **over):
+    # power 1 is a long readable walk. power 2 is the athletic run.
+    base = dict(
+        thigh=0.62 + 0.22 * power,
+        knee=0.55 + 0.38 * power,
+        kick=0.28 + 0.38 * power,
+        shin_base=0.08 + 0.04 * power,
+        arm=0.48 + 0.28 * power,
+        arm_r=0.48 + 0.28 * power,
+        arm_out=0.22 + 0.16 * power,
+        elbow=0.32 + 0.22 * power,
+        elbow_r=0.32 + 0.22 * power,
+        spine=0.04 + 0.03 * power,
+        chest=0.035 + 0.03 * power,
+        bob=0.03 + 0.035 * power,
+        lean=0.12 + 0.16 * power,
+        twist=0.12 + 0.1 * power,
+        hip_sway=0.08 + 0.08 * power,
+        head_lean=0.02 * power,
+        head=0.04 + 0.03 * power,
+        head_sway=0.05 + 0.04 * power,
+        leg_out=0.18 + 0.2 * power,
+        ankle=0.18 + 0.14 * power,
+        neck=0.04 + 0.05 * power,
+        neck_osc=0.03 + 0.03 * power,
+        power=power,
+    )
+    base.update(over)
+    return base
+
+
+def humanoid_poses(extra_fn=None, walk_style=None, run_style=None):
     def idle(phase):
         breath = math.sin(phase * math.tau)
         sway = math.sin(phase * math.tau * 2.0)
@@ -746,31 +920,20 @@ def humanoid_poses(extra_fn=None):
             extra_fn("idle", phase, spec)
         return spec
 
-    def cycle(phase, amp):
-        s = math.sin(phase * math.tau)
-        spec = {
-            "thigh.L": {"forward": amp["thigh"] * s},
-            "thigh.R": {"forward": -amp["thigh"] * s},
-            "shin.L": {"up": amp["shin"] * (0.25 + 0.75 * max(0.0, -s))},
-            "shin.R": {"up": amp["shin"] * (0.25 + 0.75 * max(0.0, s))},
-            "upper_arm.L": {"forward": -amp["arm"] * s},
-            "upper_arm.R": {"forward": amp["arm"] * s},
-            "lower_arm.L": {"up": amp["elbow"] * (0.2 + 0.8 * max(0.0, s))},
-            "lower_arm.R": {"up": amp["elbow"] * (0.2 + 0.8 * max(0.0, -s))},
-            "spine": {"forward": amp["spine"] * s},
-            "chest": {"forward": amp["chest"] * s},
-            "hips": {"loc": amp["bob"] * (0.5 - 0.5 * math.cos(phase * math.tau * 2.0))},
-            "head": {"forward": -amp["spine"] * 0.4 * s},
-        }
-        if extra_fn:
-            extra_fn("cycle", phase, spec, amp)
-        return spec
+    walking = walk_style or _gait(1.0)
+    running = run_style or _gait(2.0)
 
     def walk(phase):
-        return cycle(phase, dict(thigh=0.55, shin=0.85, arm=0.45, elbow=0.35, spine=0.06, chest=0.05, bob=0.035))
+        spec = _stride(phase, walking)
+        if extra_fn:
+            extra_fn("cycle", phase, spec, walking)
+        return spec
 
     def run(phase):
-        return cycle(phase, dict(thigh=0.85, shin=1.15, arm=0.75, elbow=0.55, spine=0.1, chest=0.08, bob=0.07))
+        spec = _stride(phase, running)
+        if extra_fn:
+            extra_fn("cycle", phase, spec, running)
+        return spec
 
     def attack(phase):
         if phase < 0.18:
@@ -908,16 +1071,27 @@ def build_outrunner():
     ))
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("spear", "spear", "tail"),))
+    add_humanoid_side(rig)
 
     def extra(kind, phase, spec, *rest):
         if kind == "idle":
             spec["spear"] = {"forward": 0.03 * math.sin(phase * math.tau)}
         elif kind == "cycle":
-            spec["spear"] = {"forward": 0.05 * math.sin(phase * math.tau * 2)}
+            spec["spear"] = {"forward": 0.08 * math.sin(phase * math.tau * 2)}
         elif kind == "attack":
             spec["spear"] = {"forward": 0.12 * rest[0]}
 
-    poses = humanoid_poses(extra)
+    # Deep lean, long opposite stride, arms clear of the torso.
+    poses = humanoid_poses(
+        extra,
+        walk_style=_gait(1.0, lean=0.2, thigh=0.78, knee=0.9, kick=0.55, arm=0.72, arm_r=0.72, arm_out=0.38, bob=0.05, twist=0.22),
+        run_style=_gait(
+            2.0,
+            lean=0.62, thigh=1.18, knee=1.45, kick=1.25, shin_base=0.18,
+            arm=1.2, arm_r=1.2, arm_out=0.62, elbow=1.0, elbow_r=1.0,
+            bob=0.12, twist=0.42, hip_sway=0.24, head_lean=-0.18, neck=0.22, ankle=0.55,
+        ),
+    )
     finish_character(
         "outrunner",
         arm,
@@ -926,7 +1100,7 @@ def build_outrunner():
         "hips",
         ["foot.L", "foot.R"],
         poses,
-        {"idle": 48, "walk": 30, "run": 16, "attack": 18, "hit": 12},
+        {"idle": 48, "walk": 32, "run": 18, "attack": 18, "hit": 12},
     )
 
 
@@ -1017,19 +1191,35 @@ def build_plainswalker():
     ))
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("cloak", "cloak", "tail"), ("horn.L", "horn.L", "tail"), ("horn.R", "horn.R", "tail")))
+    add_humanoid_side(rig)
+    rig.calibrate_side("cloak", "cloak", "tail")
 
     def extra(kind, phase, spec, *rest):
         wave = math.sin(phase * math.tau)
         if kind == "idle":
-            spec["cloak"] = {"forward": 0.12 * wave}
+            spec["cloak"] = {"forward": 0.12 * wave, "side": 0.08 * wave}
         elif kind == "cycle":
-            spec["cloak"] = {"forward": 0.18 * wave}
+            power = rest[0].get("power", 1.0) if rest and isinstance(rest[0], dict) else 1.0
+            spec["cloak"] = {"forward": 0.28 * power * wave, "side": 0.42 * power * wave}
+            spec["horn.L"] = {"side": 0.06 * power * wave}
+            spec["horn.R"] = {"side": -0.06 * power * wave}
         elif kind == "attack":
             spec["cloak"] = {"forward": 0.35 * rest[0]}
         elif kind == "hit":
             spec["cloak"] = {"forward": 0.4 * rest[0]}
 
-    poses = humanoid_poses(extra)
+    # Heavy bound: broad shoulders, horns driving, cloak swinging.
+    poses = humanoid_poses(
+        extra,
+        walk_style=_gait(1.0, lean=0.22, thigh=0.7, knee=0.95, arm_out=0.48, twist=0.32, hip_sway=0.22, head_lean=0.12, bob=0.055),
+        run_style=_gait(
+            2.0,
+            lean=0.4, thigh=1.05, knee=1.5, kick=0.95, shin_base=0.22,
+            arm=1.15, arm_r=1.15, arm_out=0.78, elbow=0.8, elbow_r=0.8,
+            bob=0.14, twist=0.58, hip_sway=0.36, head_lean=0.34, head=0.2, head_sway=0.22,
+            neck=0.24, neck_osc=0.14, ankle=0.4,
+        ),
+    )
     finish_character(
         "plainswalker",
         arm,
@@ -1038,7 +1228,7 @@ def build_plainswalker():
         "hips",
         ["foot.L", "foot.R"],
         poses,
-        {"idle": 48, "walk": 32, "run": 18, "attack": 20, "hit": 14},
+        {"idle": 48, "walk": 36, "run": 22, "attack": 20, "hit": 14},
     )
 
 
@@ -1091,19 +1281,33 @@ def build_bristle():
     parts.append(add_sphere("club_head", handle_end + club_dir * 0.08, 0.09, "hand.R", "wood", mat, scale=(1.0, 1.15, 1.0), u=7, v=5))
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("quill", "quill", "tail"),))
+    add_humanoid_side(rig)
+    rig.calibrate_side("quill", "quill", "tail")
 
     def extra(kind, phase, spec, *rest):
         if kind == "idle":
             spec["quill"] = {"forward": 0.05 * math.sin(phase * math.tau)}
         elif kind == "cycle":
-            spec["quill"] = {"forward": 0.08 * math.sin(phase * math.tau * 2)}
+            wave = math.sin(phase * math.tau * 2.0)
+            spec["quill"] = {"forward": 0.16 * wave, "side": 0.22 * math.sin(phase * math.tau)}
         elif kind == "attack":
             spec["hand.R"] = {"forward": rest[0] * 0.9}
             spec["quill"] = {"up": 0.2 * max(0.0, rest[0])}
         elif kind == "hit":
             spec["quill"] = {"down": 0.45 * rest[0]}
 
-    poses = humanoid_poses(extra)
+    # Hunched charge. The club arm (right) swings wider than the empty hand.
+    poses = humanoid_poses(
+        extra,
+        walk_style=_gait(1.0, lean=0.38, thigh=0.72, knee=0.85, arm_r=0.9, arm_out=0.42, head_lean=0.18, bob=0.05),
+        run_style=_gait(
+            2.0,
+            lean=0.78, thigh=1.02, knee=1.25, kick=1.1, shin_base=0.16,
+            arm=0.85, arm_r=1.5, arm_out=0.72, elbow=0.55, elbow_r=1.15,
+            bob=0.1, twist=0.32, hip_sway=0.22, head_lean=0.42, head_sway=0.18,
+            neck=0.3, neck_osc=0.12, ankle=0.4,
+        ),
+    )
     finish_character(
         "bristle",
         arm,
@@ -1112,7 +1316,7 @@ def build_bristle():
         "hips",
         ["foot.L", "foot.R"],
         poses,
-        {"idle": 40, "walk": 28, "run": 16, "attack": 16, "hit": 12},
+        {"idle": 40, "walk": 26, "run": 14, "attack": 16, "hit": 12},
     )
 
 
@@ -1242,11 +1446,27 @@ def build_strider():
         ("shin.R", "foot.R", "head"),
         ("rider_spine", "rider_head", "head"),
         ("rider_head", "rider_head", "tail"),
+        ("rider_arm.L", "rider_arm.L", "tail"),
+        ("rider_arm.R", "rider_arm.R", "tail"),
+        ("foot.L", "foot.L", "tail"),
+        ("foot.R", "foot.R", "tail"),
         ("wing.L", "wing.L", "tail"),
         ("wing.R", "wing.R", "tail"),
     ):
         rig.calibrate(bone, probe, which)
     rig.calibrate_loc("pelvis", "pelvis", "head")
+    for bone, probe, which in (
+        ("pelvis", "thigh.L", "head"),
+        ("thigh.L", "foot.L", "head"),
+        ("thigh.R", "foot.R", "head"),
+        ("chest", "wing.L", "tail"),
+        ("neck", "head", "head"),
+        ("head", "beak", "tail"),
+        ("tail", "tail2", "head"),
+        ("tail2", "tail2", "tail"),
+        ("rider_spine", "rider_head", "head"),
+    ):
+        rig.calibrate_side(bone, probe, which)
 
     def idle(phase):
         breath = math.sin(phase * math.tau)
@@ -1264,27 +1484,49 @@ def build_strider():
 
     def cycle(phase, amp):
         s = math.sin(phase * math.tau)
+        bob = amp["bob"] * (0.5 - 0.5 * math.cos(phase * math.tau * 2.0))
+
+        def bend(sign_s):
+            fwd = max(0.0, sign_s)
+            back = max(0.0, -sign_s)
+            return amp["knee"] * (fwd ** 1.1) + amp["kick"] * (back ** 1.25)
+
         return {
-            "thigh.L": {"forward": amp["thigh"] * s},
-            "thigh.R": {"forward": -amp["thigh"] * s},
-            "shin.L": {"up": amp["shin"] * (0.3 + 0.7 * max(0.0, -s))},
-            "shin.R": {"up": amp["shin"] * (0.3 + 0.7 * max(0.0, s))},
-            "pelvis": {"loc": amp["bob"] * (0.5 - 0.5 * math.cos(phase * math.tau * 2.0))},
-            "neck": {"forward": -0.12 * s},
-            "head": {"forward": -0.06 * s},
-            "tail": {"forward": 0.22 * s},
-            "tail2": {"forward": 0.16 * s},
-            "chest": {"forward": 0.05 * s},
-            "rider_spine": {"forward": 0.06 * math.sin(phase * math.tau * 2.0)},
-            "wing.L": {"up": 0.15 * max(0.0, s)},
-            "wing.R": {"up": 0.15 * max(0.0, -s)},
+            "thigh.L": {"forward": amp["thigh"] * s, "side": amp["leg_out"] * s},
+            "thigh.R": {"forward": -amp["thigh"] * s, "side": amp["leg_out"] * s},
+            "shin.L": {"up": 0.18 + bend(s)},
+            "shin.R": {"up": 0.18 + bend(-s)},
+            "foot.L": {"forward": -amp["ankle"] * s, "up": amp["ankle"] * 0.65 * max(0.0, -s)},
+            "foot.R": {"forward": amp["ankle"] * s, "up": amp["ankle"] * 0.65 * max(0.0, s)},
+            "pelvis": {"loc": bob},
+            "chest": {"forward": amp["lean"], "side": -amp["twist"] * s},
+            "neck": {"forward": amp["neck"] + amp["thrust"] * s, "side": amp["neck_side"] * s},
+            "head": {"forward": amp["head"] + 0.28 * s, "side": 0.12 * s},
+            "beak": {"forward": 0.12 * s},
+            "tail": {"forward": -amp["tail"] * s, "side": amp["tail_side"] * s},
+            "tail2": {"forward": -amp["tail2"] * s, "side": amp["tail_side"] * 1.35 * s},
+            "rider_spine": {"forward": amp["rider"] + 0.14 * s},
+            "rider_head": {"forward": amp["rider"] * 0.45},
+            "rider_arm.L": {"forward": -0.4 * s},
+            "rider_arm.R": {"forward": 0.4 * s},
+            "wing.L": {"up": 0.28 * max(0.0, s)},
+            "wing.R": {"up": 0.28 * max(0.0, -s)},
         }
 
     def walk(phase):
-        return cycle(phase, dict(thigh=0.62, shin=0.9, bob=0.04))
+        return cycle(phase, dict(
+            thigh=0.78, knee=0.85, kick=0.55, ankle=0.35, leg_out=0.28, bob=0.05,
+            lean=0.16, hip=0.1, twist=0.14, neck=0.08, thrust=0.16, neck_side=0.08,
+            head=0.04, tail=0.28, tail2=0.18, tail_side=0.32, rider=0.16,
+        ))
 
     def run(phase):
-        return cycle(phase, dict(thigh=0.95, shin=1.2, bob=0.08))
+        # Avian sprint: big alternating strides, neck thrust, tail counter-wave, rider leaned in.
+        return cycle(phase, dict(
+            thigh=1.28, knee=1.45, kick=1.3, ankle=0.75, leg_out=0.55, bob=0.16,
+            lean=0.42, hip=0.22, twist=0.36, neck=0.12, thrust=0.5, neck_side=0.22,
+            head=0.08, tail=0.62, tail2=0.45, tail_side=0.7, rider=0.5,
+        ))
 
     def attack(phase):
         if phase < 0.2:
@@ -1328,7 +1570,7 @@ def build_strider():
         "pelvis",
         ["foot.L", "foot.R"],
         poses,
-        {"idle": 48, "walk": 30, "run": 16, "attack": 18, "hit": 12},
+        {"idle": 48, "walk": 32, "run": 16, "attack": 18, "hit": 12},
     )
 
 

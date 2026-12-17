@@ -1,8 +1,22 @@
 /** Savanna music (synthesized) and ElevenLabs effects with stereo delay. */
 
-import { computeSpatialParams, type SpatialParams, type Vec3 } from './spatial';
+import { computeSpatialParams, computeVoiceSpatialParams, type SpatialParams, type Vec3 } from './spatial';
 import type { CharId } from './actors';
 import { CAMP, terrainHeight } from './terrain';
+
+interface VoiceTap {
+  stream: MediaStream;
+  sink: HTMLAudioElement;
+  source: MediaStreamAudioSourceNode;
+  analyser: AnalyserNode;
+  filter: BiquadFilterNode;
+  leftDelay: DelayNode;
+  rightDelay: DelayNode;
+  leftGain: GainNode;
+  rightGain: GainNode;
+  hang: number;
+  speaking: boolean;
+}
 
 export const SFX_IDS = [
   'footstep_1',
@@ -90,6 +104,12 @@ export class SavannaAudio {
   private fireLeftGain: GainNode | null = null;
   private fireRightGain: GainNode | null = null;
   private score!: GainNode;
+  private voiceBus: GainNode | null = null;
+  private voices = new Map<string, VoiceTap>();
+  private micAnalyser: AnalyserNode | null = null;
+  private micHang = 0;
+  private meterBuf = new Float32Array(512);
+  private micTalking = false;
 
   unlock(): void {
     if (!this.ctx) {
@@ -117,6 +137,9 @@ export class SavannaAudio {
       this.fifth.connect(this.score);
       this.music.connect(this.ctx.destination);
       this.sfx.connect(this.ctx.destination);
+      this.voiceBus = this.ctx.createGain();
+      this.voiceBus.gain.value = 1;
+      this.voiceBus.connect(this.ctx.destination);
       this.noise = this.makeNoise(2);
       this.startWind();
       this.birdAt = this.ctx.currentTime + 2;
@@ -140,6 +163,11 @@ export class SavannaAudio {
 
   get sfxGain(): number {
     return this.sfx ? this.sfx.gain.value : 0;
+  }
+
+  /** Voice is not behind the music mute. 1 after the context starts. */
+  get voiceGain(): number {
+    return this.voiceBus ? this.voiceBus.gain.value : 0;
   }
 
   setMuted(muted: boolean): void {
@@ -189,6 +217,161 @@ export class SavannaAudio {
   setListener(position: Vec3, cameraRight: Vec3): void {
     this.listener = position;
     this.hearRight = cameraRight;
+  }
+
+  /**
+   * Remote voice. A muted `<audio>` element keeps Chromium pumping the
+   * MediaStream into WebAudio. The graph itself is what you hear.
+   */
+  hearVoice(id: string, stream: MediaStream): void {
+    this.unlock();
+    if (!this.ctx || !this.voiceBus) return;
+    this.dropVoice(id);
+    const ctx = this.ctx;
+    const sink = document.createElement('audio');
+    sink.muted = true;
+    sink.autoplay = true;
+    sink.setAttribute('playsinline', '');
+    sink.srcObject = stream;
+    sink.style.display = 'none';
+    document.body.appendChild(sink);
+    void sink.play().catch(() => { /* muted autoplay can still reject; the graph remains */ });
+    let source: MediaStreamAudioSourceNode;
+    try {
+      source = ctx.createMediaStreamSource(stream);
+    } catch {
+      sink.pause();
+      sink.srcObject = null;
+      sink.remove();
+      return;
+    }
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.65;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 18000;
+    filter.Q.value = 0.7;
+    const leftDelay = ctx.createDelay(0.05);
+    const rightDelay = ctx.createDelay(0.05);
+    const leftGain = ctx.createGain();
+    const rightGain = ctx.createGain();
+    leftGain.gain.value = 0;
+    rightGain.gain.value = 0;
+    const merger = ctx.createChannelMerger(2);
+    source.connect(analyser);
+    source.connect(filter);
+    filter.connect(leftDelay);
+    filter.connect(rightDelay);
+    leftDelay.connect(leftGain);
+    rightDelay.connect(rightGain);
+    leftGain.connect(merger, 0, 0);
+    rightGain.connect(merger, 0, 1);
+    merger.connect(this.voiceBus);
+    this.voices.set(id, {
+      stream,
+      sink,
+      source,
+      analyser,
+      filter,
+      leftDelay,
+      rightDelay,
+      leftGain,
+      rightGain,
+      hang: 0,
+      speaking: false,
+    });
+  }
+
+  dropVoice(id: string): void {
+    const tap = this.voices.get(id);
+    if (!tap) return;
+    this.voices.delete(id);
+    try { tap.source.disconnect(); } catch { /* already torn down */ }
+    try { tap.filter.disconnect(); } catch { /* already torn down */ }
+    try { tap.leftDelay.disconnect(); } catch { /* already torn down */ }
+    try { tap.rightDelay.disconnect(); } catch { /* already torn down */ }
+    try { tap.leftGain.disconnect(); } catch { /* already torn down */ }
+    try { tap.rightGain.disconnect(); } catch { /* already torn down */ }
+    tap.sink.pause();
+    tap.sink.srcObject = null;
+    tap.sink.remove();
+  }
+
+  dropAllVoices(): void {
+    for (const id of [...this.voices.keys()]) this.dropVoice(id);
+  }
+
+  get voiceLinks(): number {
+    return this.voices.size;
+  }
+
+  meterMic(stream: MediaStream | null): void {
+    this.unlock();
+    if (!this.ctx || !stream) {
+      this.micAnalyser = null;
+      this.micHang = 0;
+      return;
+    }
+    try {
+      const source = this.ctx.createMediaStreamSource(stream);
+      const analyser = this.ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.65;
+      source.connect(analyser);
+      this.micAnalyser = analyser;
+    } catch {
+      this.micAnalyser = null;
+    }
+  }
+
+  /** Steer each open voice toward the speaker's current place. */
+  updateVoices(positions: ReadonlyMap<string, Vec3>): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const hangNow = performance.now();
+    for (const [id, tap] of this.voices) {
+      const pos = positions.get(id);
+      const spatial = pos
+        ? computeVoiceSpatialParams(this.listener, this.hearRight, pos)
+        : null;
+      const gainL = spatial ? spatial.leftGain : 0;
+      const gainR = spatial ? spatial.rightGain : 0;
+      const delayL = spatial ? spatial.leftDelaySec : 0;
+      const delayR = spatial ? spatial.rightDelaySec : 0;
+      const cutoff = spatial ? spatial.lowpassHz : 18000;
+      tap.filter.frequency.setTargetAtTime(cutoff, now, 0.06);
+      tap.leftDelay.delayTime.setTargetAtTime(delayL, now, 0.04);
+      tap.rightDelay.delayTime.setTargetAtTime(delayR, now, 0.04);
+      tap.leftGain.gain.setTargetAtTime(gainL, now, 0.06);
+      tap.rightGain.gain.setTargetAtTime(gainR, now, 0.06);
+      tap.speaking = this.hot(tap.analyser, hangNow, tap);
+    }
+    if (this.micAnalyser) {
+      const mic = { hang: this.micHang };
+      this.micTalking = this.hot(this.micAnalyser, hangNow, mic);
+      this.micHang = mic.hang;
+    } else {
+      this.micTalking = false;
+    }
+  }
+
+  voiceSpeaking(id: string): boolean {
+    return this.voices.get(id)?.speaking ?? false;
+  }
+
+  get micSpeaking(): boolean {
+    return this.micTalking;
+  }
+
+  private hot(analyser: AnalyserNode, now: number, tap: { hang: number }): boolean {
+    if (this.meterBuf.length !== analyser.fftSize) this.meterBuf = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(this.meterBuf);
+    let sum = 0;
+    for (let i = 0; i < this.meterBuf.length; i++) sum += this.meterBuf[i] * this.meterBuf[i];
+    const rms = Math.sqrt(sum / Math.max(1, this.meterBuf.length));
+    if (rms >= 0.02) tap.hang = now + 240;
+    return now < tap.hang;
   }
 
   /** ElevenLabs clip if it decoded, otherwise a short synthesized burst through the same spatializer. */

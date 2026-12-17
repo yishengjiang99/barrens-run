@@ -1,0 +1,899 @@
+import * as THREE from 'three';
+import {
+  CHAR_IDS,
+  CharacterVisual,
+  type CharId,
+  type ClipName,
+  loadRigs,
+  type RigTemplate,
+} from './actors';
+import { SavannaAudio, type SfxId } from './audio';
+import { Input } from './input';
+import { RoomClient, type SfxEvent, type Snapshot } from './net';
+import { computeSpatialParams } from './spatial';
+import { CAMP, HOLE, MESAS, SPAWN, resolveCollision, smoothstep, terrainHeight } from './terrain';
+import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
+
+const canvas = document.getElementById('view') as HTMLCanvasElement;
+const menuEl = document.getElementById('menu') as HTMLDivElement;
+const hudEl = document.getElementById('hud') as HTMLDivElement;
+const enterBtn = document.getElementById('enter') as HTMLButtonElement;
+const nameInput = document.getElementById('walker-name') as HTMLInputElement;
+const codeInput = document.getElementById('code') as HTMLInputElement;
+const roomInfo = document.getElementById('room-info') as HTMLParagraphElement;
+const roomCodeEl = document.getElementById('room-code') as HTMLElement;
+const shareEl = document.getElementById('share') as HTMLElement;
+const bootStatus = document.getElementById('boot-status') as HTMLParagraphElement;
+const roomLabel = document.getElementById('room-label') as HTMLDivElement;
+const promptEl = document.getElementById('prompt') as HTMLDivElement;
+const toastEl = document.getElementById('toast') as HTMLDivElement;
+const muteBtn = document.getElementById('mute') as HTMLButtonElement;
+const namesEl = document.getElementById('names') as HTMLDivElement;
+const mapEl = document.getElementById('map') as HTMLCanvasElement;
+const NAME_KEY = 'dryreach-name';
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.22;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+
+const scene = new THREE.Scene();
+scene.background = null;
+scene.fog = new THREE.Fog(0xc4623a, 52, 235);
+scene.add(new THREE.HemisphereLight(0xffe6c2, 0x9a4630, 0.9));
+scene.add(new THREE.AmbientLight(0xffd2a8, 0.22));
+const sun = new THREE.DirectionalLight(0xffc98a, 3.8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1536, 1536);
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far = 150;
+const shadowSpan = 36;
+sun.shadow.camera.left = -shadowSpan;
+sun.shadow.camera.right = shadowSpan;
+sun.shadow.camera.top = shadowSpan;
+sun.shadow.camera.bottom = -shadowSpan;
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.04;
+scene.add(sun);
+
+const camera = new THREE.PerspectiveCamera(56, 1, 0.12, 700);
+const world: WorldHandles = buildWorld(scene, sun);
+const input = new Input(canvas);
+const audio = new SavannaAudio();
+const net = new RoomClient();
+
+const player = {
+  x: SPAWN.x,
+  y: terrainHeight(SPAWN.x, SPAWN.z),
+  z: SPAWN.z,
+  yaw: Math.PI,
+  vy: 0,
+  grounded: true,
+};
+const playerGroup = new THREE.Group();
+scene.add(playerGroup);
+
+let camYaw = 0;
+let pitch = 0.34;
+let selected: CharId = 'outrunner';
+let displayName = localStorage.getItem(NAME_KEY) || 'Walker 1';
+nameInput.value = displayName;
+let menuOpen = true;
+let started = false;
+let connectedRoom: string | null = null;
+let drawCalls = 0;
+let promptText: string | null = null;
+let stepPhase = 0;
+let stepGait: ClipName | '' = '';
+let toastTimer = 0;
+let sendAcc = 0;
+
+const look = new THREE.Vector3();
+const right = new THREE.Vector3();
+const move = new THREE.Vector3();
+const camDesired = new THREE.Vector3();
+const up = new THREE.Vector3(0, 1, 0);
+
+interface Preview {
+  id: CharId;
+  el: HTMLElement;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  visual: CharacterVisual;
+  holdUntil: number;
+}
+const previews = new Map<CharId, Preview>();
+let rigs: Record<CharId, RigTemplate> | null = null;
+let visual: CharacterVisual | null = null;
+let spawned: CharId | null = null;
+
+interface RemoteBody {
+  id: string;
+  name: string;
+  characterId: CharId;
+  visual: CharacterVisual;
+  group: THREE.Group;
+  snaps: { t: number; s: Snapshot }[];
+  last: number;
+}
+const remotes = new Map<string, RemoteBody>();
+
+net.onHello = (id, characterId, name) => {
+  if (id === net.myId) return;
+  ensureRemote(id, characterId, name);
+};
+net.onSnap = (snap) => {
+  if (snap.id === net.myId) return;
+  const body = ensureRemote(snap.id, snap.characterId, snap.name);
+  if (!body) return;
+  body.name = snap.name;
+  body.snaps.push({ t: performance.now(), s: snap });
+  if (body.snaps.length > 24) body.snaps.shift();
+  body.last = performance.now();
+};
+net.onLeave = (id) => removeRemote(id);
+net.onRole = () => updateRoomLabel();
+const sfxReceived: SfxEvent[] = [];
+let sfxSeq = 1;
+net.onSfx = (event) => {
+  const key = `${event.from}:${event.seq}`;
+  if (sfxReceived.some((item) => `${item.from}:${item.seq}` === key)) return;
+  sfxReceived.push(event);
+  if (sfxReceived.length > 32) sfxReceived.shift();
+  audio.playSpatial(event.sfxId as SfxId, { x: event.x, y: event.y, z: event.z });
+};
+
+function emitSfx(sfxId: SfxId, x: number, y: number, z: number): void {
+  audio.playSpatial(sfxId, { x, y, z });
+  net.sendSfx({
+    type: 'sfx',
+    sfxId,
+    x,
+    y,
+    z,
+    characterId: selected,
+    seq: sfxSeq++,
+  });
+}
+
+function readHash(): string | null {
+  const match = location.hash.match(/room=([A-Za-z0-9]{4})/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+function shareLink(code: string): string {
+  const url = new URL(location.href);
+  url.hash = `room=${code}`;
+  return url.toString();
+}
+
+function showRoom(code: string): void {
+  roomInfo.hidden = false;
+  roomCodeEl.textContent = code;
+  shareEl.textContent = shareLink(code);
+}
+
+function currentRoom(): string | null {
+  const raw = codeInput.value.trim().toUpperCase();
+  return /^[A-Z0-9]{4}$/.test(raw) ? raw : null;
+}
+
+function makeCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint32Array(4);
+  crypto.getRandomValues(buf);
+  let s = '';
+  for (let i = 0; i < 4; i++) s += alphabet[buf[i] % alphabet.length];
+  return s;
+}
+
+function selectCharacter(id: CharId): void {
+  selected = id;
+  for (const card of document.querySelectorAll<HTMLButtonElement>('.card')) {
+    card.classList.toggle('selected', card.dataset.char === id);
+  }
+}
+
+function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  let delta = target - current;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return current + delta * (1 - Math.exp(-lambda * dt));
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let delta = b - a;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return a + delta * t;
+}
+
+function spawnVisual(): void {
+  if (!rigs) return;
+  if (visual) playerGroup.remove(visual.root);
+  visual = new CharacterVisual(rigs[selected]);
+  playerGroup.add(visual.root);
+  spawned = selected;
+  stepGait = '';
+}
+
+function ensureRemote(id: string, characterId: CharId, name: string): RemoteBody | null {
+  const existing = remotes.get(id);
+  if (existing) return existing;
+  if (!rigs) return null;
+  const bodyVisual = new CharacterVisual(rigs[characterId]);
+  const group = new THREE.Group();
+  group.add(bodyVisual.root);
+  scene.add(group);
+  const body: RemoteBody = {
+    id,
+    name,
+    characterId,
+    visual: bodyVisual,
+    group,
+    snaps: [],
+    last: performance.now(),
+  };
+  remotes.set(id, body);
+  return body;
+}
+
+function removeRemote(id: string): void {
+  const body = remotes.get(id);
+  if (!body) return;
+  scene.remove(body.group);
+  remotes.delete(id);
+}
+
+function updateRemotes(): void {
+  const now = performance.now();
+  for (const body of [...remotes.values()]) {
+    if (!body.visual) continue;
+    if (now - body.last > 3000 && body.snaps.length) {
+      removeRemote(body.id);
+      continue;
+    }
+    const snaps = body.snaps;
+    if (!snaps.length) continue;
+    const renderT = now - 100;
+    let a = snaps[0];
+    let b = snaps[0];
+    for (let i = 0; i < snaps.length; i++) {
+      if (snaps[i].t <= renderT) {
+        a = snaps[i];
+        b = snaps[Math.min(i + 1, snaps.length - 1)];
+      }
+    }
+    const span = Math.max(1, b.t - a.t);
+    const u = THREE.MathUtils.clamp((renderT - a.t) / span, 0, 1);
+    body.group.position.set(
+      a.s.position[0] + (b.s.position[0] - a.s.position[0]) * u,
+      a.s.position[1] + (b.s.position[1] - a.s.position[1]) * u,
+      a.s.position[2] + (b.s.position[2] - a.s.position[2]) * u,
+    );
+    body.group.rotation.y = lerpAngle(a.s.yaw, b.s.yaw, u);
+    const animTime = a.s.animTime + (b.s.animTime - a.s.animTime) * u;
+    body.visual.applyRemote(b.s.anim, animTime);
+  }
+}
+
+function footfalls(gait: ClipName): void {
+  if (!visual) return;
+  if (gait !== 'walk' && gait !== 'run') {
+    stepGait = '';
+    return;
+  }
+  if (visual.attacking && (visual.current === 'attack' || visual.current === 'hit')) return;
+  const action = visual.actions[gait];
+  const dur = Math.max(0.001, action.getClip().duration);
+  const frac = (action.time % dur) / dur;
+  if (stepGait !== gait) {
+    stepGait = gait;
+    stepPhase = frac;
+    if (frac < 0.2) stepSfx(gait === 'run');
+    return;
+  }
+  const prev = stepPhase;
+  // Contacts sit on the footfalls of the in-place cycle.
+  for (const mark of [0.05, 0.55]) {
+    const wrapped = frac < prev - 0.2;
+    if (!wrapped && prev < mark && frac >= mark) stepSfx(gait === 'run');
+    if (wrapped && (prev < mark || frac >= mark)) stepSfx(gait === 'run');
+  }
+  stepPhase = frac;
+}
+
+function stepSfx(run: boolean): void {
+  const n = (audio.footsteps + 1) % 3;
+  const id: SfxId = n === 1 ? 'footstep_1' : n === 2 ? 'footstep_2' : 'footstep_3';
+  audio.footstep(run, { x: player.x, y: player.y, z: player.z });
+  net.sendSfx({
+    type: 'sfx',
+    sfxId: id,
+    x: player.x,
+    y: player.y,
+    z: player.z,
+    characterId: selected,
+    seq: sfxSeq++,
+  });
+}
+
+function nearestUse(): { name: string; use: () => void } | null {
+  let best: { name: string; d: number; use: () => void } | null = null;
+  const consider = (x: number, z: number, name: string, use: () => void) => {
+    const d = Math.hypot(player.x - x, player.z - z);
+    if (d <= 2.5 && (!best || d < best.d)) best = { name, d, use };
+  };
+  for (const chest of world.chests) {
+    consider(chest.x, chest.z, chest.name, () => openChest(chest));
+  }
+  for (const prop of world.props) {
+    consider(prop.x, prop.z, prop.name, () => useProp(prop));
+  }
+  return best;
+}
+
+function openChest(chest: ChestState): void {
+  if (!chest.open) {
+    chest.open = true;
+    emitSfx('interact_chest', chest.x, terrainHeight(chest.x, chest.z) + 0.4, chest.z);
+    showToast(`${chest.name} creaks open. Inside: a coil of dried sinew.`);
+  } else {
+    showToast(`${chest.name} is already open.`);
+  }
+}
+
+function useProp(prop: PropState): void {
+  prop.pulse = 1;
+  if (prop.kind === 'drum') {
+    emitSfx('interact_drum', prop.x, terrainHeight(prop.x, prop.z) + 0.4, prop.z);
+    showToast('The hide drum answers with a dry thud.');
+  } else if (prop.kind === 'banner') {
+    emitSfx('interact_banner', prop.x, terrainHeight(prop.x, prop.z) + 1.4, prop.z);
+    showToast('The camp banner snaps in the hot wind.');
+  } else {
+    emitSfx('interact_water', prop.x, terrainHeight(prop.x, prop.z) + 0.4, prop.z);
+    showToast('You drink. The water is warm and mineral.');
+  }
+}
+
+function showToast(text: string): void {
+  toastEl.hidden = false;
+  toastEl.textContent = text;
+  toastTimer = 2.6;
+}
+
+function updatePrompt(): void {
+  const near = nearestUse();
+  promptText = near ? `F  ${near.name}` : null;
+  promptEl.hidden = !promptText;
+  promptEl.textContent = promptText ?? '';
+}
+
+function updatePlayer(dt: number): void {
+  const lookDelta = input.consumeLook();
+  camYaw -= lookDelta.x * 0.0022;
+  pitch = THREE.MathUtils.clamp(pitch + lookDelta.y * 0.002, -0.42, 1.02);
+
+  const axis = input.axis();
+  look.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+  right.crossVectors(look, up).normalize();
+  move.set(0, 0, 0);
+  move.addScaledVector(look, axis.forward);
+  move.addScaledVector(right, axis.strafe);
+  const moving = move.lengthSq() > 1e-4;
+  if (moving) move.normalize();
+  const speed = !moving ? 0 : axis.run ? 9.2 : 4.8;
+  const resolved = resolveCollision(player.x + move.x * speed * dt, player.z + move.z * speed * dt, 0.42);
+  player.x = resolved.x;
+  player.z = resolved.z;
+
+  const ground = terrainHeight(player.x, player.z);
+  const wasGrounded = player.grounded;
+  let jumped = false;
+  if (input.jumpQueued && player.grounded) {
+    player.vy = 5.4;
+    player.grounded = false;
+    jumped = true;
+  }
+  input.jumpQueued = false;
+  if (!player.grounded) {
+    player.vy -= 18 * dt;
+    player.y += player.vy * dt;
+    if (player.y <= ground) {
+      player.y = ground;
+      player.vy = 0;
+      player.grounded = true;
+    }
+  } else {
+    player.y = ground;
+  }
+  const landed = !wasGrounded && player.grounded;
+
+  if (moving && !input.rmb) {
+    player.yaw = dampAngle(player.yaw, Math.atan2(move.x, move.z), 10, dt);
+  }
+  playerGroup.position.set(player.x, player.y, player.z);
+  playerGroup.rotation.y = player.yaw;
+
+  const lookH = visual ? THREE.MathUtils.clamp(visual.height * 0.62, 0.9, 1.7) : 1.3;
+  const dist = 6.9;
+  const hDist = Math.cos(pitch) * dist;
+  camDesired.set(
+    player.x + Math.sin(camYaw) * hDist,
+    player.y + lookH + Math.sin(pitch) * dist,
+    player.z + Math.cos(camYaw) * hDist,
+  );
+  camDesired.y = Math.max(camDesired.y, terrainHeight(camDesired.x, camDesired.z) + 0.45);
+  const follow = 1 - Math.exp(-10 * dt);
+  camera.position.lerp(camDesired, follow);
+  camera.lookAt(player.x, player.y + lookH, player.z);
+  audio.setListener(
+    { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+    { x: right.x, y: 0, z: right.z },
+  );
+  if (jumped) emitSfx('jump', player.x, player.y, player.z);
+  if (landed) emitSfx('land', player.x, player.y, player.z);
+
+  sun.position.set(player.x - 58, player.y + 16, player.z + 12);
+  sun.target.position.set(player.x, player.y + 1, player.z);
+
+  if (visual) {
+    const gait: ClipName = !moving ? 'idle' : axis.run ? 'run' : 'walk';
+    if (input.attackQueued) {
+      visual.attack();
+      audio.unlock();
+      emitSfx(`attack_${selected}` as SfxId, player.x, player.y + 1.1, player.z);
+    }
+    input.attackQueued = false;
+    visual.updateLocal(dt, gait);
+    footfalls(gait);
+  } else {
+    input.attackQueued = false;
+  }
+
+  if (input.interactQueued) {
+    nearestUse()?.use();
+    input.interactQueued = false;
+  }
+  const campDist = Math.hypot(player.x - CAMP.x, player.z - CAMP.z);
+  audio.setCamp(1 - smoothstep(CAMP.radius * 0.35, CAMP.radius, campDist));
+  updatePrompt();
+  if (toastTimer > 0) {
+    toastTimer -= dt;
+    if (toastTimer <= 0) toastEl.hidden = true;
+  }
+  world.update(performance.now() / 1000, dt, playerGroup.position);
+  renderer.toneMappingExposure = 1.05 + 0.32 * world.sunDapple;
+  world.dust.position.set(0, 0, 0);
+}
+
+function sendSnapshot(): void {
+  if (!visual || net.role === 'solo') return;
+  const attacking = visual.attacking;
+  const anim: ClipName = attacking ? visual.current : visual.locomotion;
+  const action = visual.actions[anim] ?? visual.actions.idle;
+  const snap: Snapshot = {
+    id: net.myId,
+    characterId: selected,
+    name: displayName,
+    position: [player.x, player.y, player.z],
+    yaw: player.yaw,
+    anim,
+    animTime: action.time,
+    attacking,
+  };
+  net.sendSnap(snap);
+}
+
+function updateRoomLabel(): void {
+  const code = connectedRoom;
+  if (!code || net.role === 'solo') {
+    roomLabel.textContent = 'Solo';
+    return;
+  }
+  const others = remotes.size;
+  const who = net.role === 'host' ? 'host' : 'guest';
+  roomLabel.textContent = others
+    ? `Room ${code} · ${who} · ${others + 1} in the grass`
+    : `Room ${code} · ${who}`;
+}
+
+function drawMap(): void {
+  const ctx = mapEl.getContext('2d');
+  if (!ctx) return;
+  const s = mapEl.width;
+  ctx.clearRect(0, 0, s, s);
+  ctx.fillStyle = '#5c3828';
+  ctx.fillRect(0, 0, s, s);
+  const to = (x: number, z: number) => ({
+    x: ((x + 200) / 400) * s,
+    y: ((z + 200) / 400) * s,
+  });
+  ctx.fillStyle = 'rgba(160, 64, 48, 0.85)';
+  for (const mesa of MESAS) {
+    const a = to(mesa.minX, mesa.minZ);
+    const b = to(mesa.maxX, mesa.maxZ);
+    ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+  }
+  ctx.strokeStyle = 'rgba(196, 160, 106, 0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const roadV = to(0, -70);
+  const roadV2 = to(0, 60);
+  ctx.moveTo(roadV.x, roadV.y);
+  ctx.lineTo(roadV2.x, roadV2.y);
+  const roadH = to(-90, 0);
+  const roadH2 = to(90, 0);
+  ctx.moveTo(roadH.x, roadH.y);
+  ctx.lineTo(roadH2.x, roadH2.y);
+  ctx.stroke();
+  const camp = to(CAMP.x, CAMP.z);
+  ctx.fillStyle = '#e07040';
+  ctx.fillRect(camp.x - 2, camp.y - 2, 4, 4);
+  const hole = to(HOLE.x, HOLE.z);
+  ctx.fillStyle = '#7f8f78';
+  ctx.beginPath();
+  ctx.arc(hole.x, hole.y, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  for (const body of remotes.values()) {
+    const p = to(body.group.position.x, body.group.position.z);
+    ctx.fillStyle = '#8ec7d6';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const me = to(player.x, player.z);
+  ctx.fillStyle = '#f6ecd8';
+  ctx.beginPath();
+  ctx.arc(me.x, me.y, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f3ead7';
+  ctx.font = '12px Georgia';
+  ctx.fillText('N', s / 2 - 4, 14);
+}
+
+function updateNames(): void {
+  const nodes = [...namesEl.querySelectorAll<HTMLDivElement>('.nameplate')];
+  const rows: { name: string; x: number; y: number; z: number }[] = [];
+  if (visual && !menuOpen) {
+    rows.push({
+      name: displayName,
+      x: player.x,
+      y: player.y + visual.height + 0.28,
+      z: player.z,
+    });
+    for (const body of remotes.values()) {
+      rows.push({
+        name: body.name,
+        x: body.group.position.x,
+        y: body.group.position.y + body.visual.height + 0.28,
+        z: body.group.position.z,
+      });
+    }
+  }
+  while (nodes.length < rows.length) {
+    const el = document.createElement('div');
+    el.className = 'nameplate';
+    namesEl.appendChild(el);
+    nodes.push(el);
+  }
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  nodes.forEach((el, i) => {
+    const row = rows[i];
+    if (!row) {
+      el.hidden = true;
+      return;
+    }
+    const projected = new THREE.Vector3(row.x, row.y, row.z).project(camera);
+    if (projected.z > 1) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    el.textContent = row.name;
+    el.style.left = `${(projected.x * 0.5 + 0.5) * w}px`;
+    el.style.top = `${(-projected.y * 0.5 + 0.5) * h}px`;
+  });
+}
+
+function resize(): void {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(1, h);
+  camera.updateProjectionMatrix();
+}
+
+function renderPreviews(dt: number): void {
+  const now = performance.now();
+  const dpr = renderer.getPixelRatio();
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.autoClear = false;
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, Math.floor(w * dpr), Math.floor(h * dpr));
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear(true, true, true);
+  renderer.setScissorTest(true);
+  for (const preview of previews.values()) {
+    preview.visual.root.rotation.y += dt * 0.45;
+    if (now < preview.holdUntil) preview.visual.mixer.update(dt);
+    else preview.visual.updateLocal(dt, 'idle');
+    const rect = preview.el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) continue;
+    const x = Math.floor(rect.left * dpr);
+    const y = Math.floor((h - rect.bottom) * dpr);
+    const rw = Math.max(1, Math.floor(rect.width * dpr));
+    const rh = Math.max(1, Math.floor(rect.height * dpr));
+    renderer.setViewport(x, y, rw, rh);
+    renderer.setScissor(x, y, rw, rh);
+    renderer.setClearColor(0x3a1814, 1);
+    renderer.clear(true, true, true);
+    preview.camera.aspect = rect.width / rect.height;
+    preview.camera.updateProjectionMatrix();
+    renderer.render(preview.scene, preview.camera);
+  }
+  renderer.setScissorTest(false);
+}
+
+function renderGame(): void {
+  renderer.autoClear = true;
+  renderer.setScissorTest(false);
+  const w = Math.floor(window.innerWidth * renderer.getPixelRatio());
+  const h = Math.floor(window.innerHeight * renderer.getPixelRatio());
+  renderer.setViewport(0, 0, w, h);
+  renderer.setClearColor(0xb85a38, 1);
+  renderer.render(scene, camera);
+  drawCalls = renderer.info.render.calls;
+  drawMap();
+  updateNames();
+}
+
+function openMenu(): void {
+  menuOpen = true;
+  menuEl.hidden = false;
+  hudEl.hidden = true;
+  input.keys.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function beginPlay(): void {
+  displayName = (nameInput.value.trim() || 'Walker 1').slice(0, 24);
+  localStorage.setItem(NAME_KEY, displayName);
+  nameInput.value = displayName;
+  const room = currentRoom();
+  input.jumpQueued = false;
+  input.attackQueued = false;
+  input.interactQueued = false;
+  input.keys.clear();
+  if (!started) {
+    started = true;
+    spawnVisual();
+    connectedRoom = room;
+    net.start(room, selected, displayName);
+  } else {
+    if (spawned !== selected) spawnVisual();
+    net.setProfile(selected, displayName);
+    if (room !== connectedRoom) {
+      net.stop();
+      for (const id of [...remotes.keys()]) removeRemote(id);
+      connectedRoom = room;
+      net.start(room, selected, displayName);
+    }
+  }
+  menuOpen = false;
+  menuEl.hidden = true;
+  hudEl.hidden = false;
+  updateRoomLabel();
+  audio.unlock();
+  input.requestLock();
+}
+
+function setupPreviews(loaded: Record<CharId, RigTemplate>): void {
+  for (const id of CHAR_IDS) {
+    const el = document.querySelector<HTMLElement>(`[data-preview="${id}"]`);
+    if (!el) continue;
+    const previewScene = new THREE.Scene();
+    previewScene.add(new THREE.HemisphereLight(0xffe0b8, 0x6a3024, 1.1));
+    const key = new THREE.DirectionalLight(0xffd2a0, 2.4);
+    key.position.set(2.2, 3.2, 2.4);
+    previewScene.add(key);
+    const fill = new THREE.DirectionalLight(0xc46a48, 0.8);
+    fill.position.set(-2, 1.5, -1);
+    previewScene.add(fill);
+    const body = new CharacterVisual(loaded[id]);
+    previewScene.add(body.root);
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(1.3, 20),
+      new THREE.MeshStandardMaterial({ color: 0x6a3828, roughness: 1 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = 0.001;
+    previewScene.add(ground);
+    const previewCamera = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
+    const radius = Math.max(1.4, body.height * 0.9);
+    previewCamera.position.set(radius * 0.85, body.height * 0.62, radius * 1.55);
+    previewCamera.lookAt(0, body.height * 0.46, 0);
+    previews.set(id, { id, el, scene: previewScene, camera: previewCamera, visual: body, holdUntil: 0 });
+  }
+}
+
+function project(x: number, y: number, z: number): { x: number; y: number; z: number } {
+  const v = new THREE.Vector3(x, y, z).project(camera);
+  return { x: v.x, y: v.y, z: v.z };
+}
+
+const debug = {
+  get ready() { return !!rigs; },
+  get mode() { return menuOpen ? 'menu' : 'play'; },
+  get drawCalls() { return drawCalls; },
+  position: () => ({ x: player.x, y: player.y, z: player.z }),
+  project,
+  projectPlayer: () => project(player.x, player.y + 1, player.z),
+  get camYaw() { return camYaw; },
+  setCamYaw: (yaw: number) => { camYaw = yaw; },
+  setPitch: (value: number) => { pitch = THREE.MathUtils.clamp(value, -0.42, 1.02); },
+  get pitch() { return pitch; },
+  get anim() { return visual?.current ?? 'idle'; },
+  get attacking() { return visual?.attacking ?? false; },
+  clipTime: () => (visual ? visual.actions[visual.current]?.time ?? 0 : 0),
+  get prompt() { return promptText; },
+  chests: () => world.chests.map((c) => ({ name: c.name, open: c.open, x: c.x, z: c.z })),
+  audio: () => ({
+    running: audio.running,
+    musicGain: audio.musicGain,
+    sfxGain: audio.sfxGain,
+    muted: audio.muted,
+    footsteps: audio.footsteps,
+    loaded: audio.loadedIds.slice(),
+    ambience: audio.ambienceIds.slice(),
+  }),
+  computeSpatialParams,
+  sfxReceived: () => sfxReceived.map((event) => ({ ...event })),
+  players: () => [
+    { id: net.myId, name: displayName, x: player.x, z: player.z, anim: visual?.current ?? 'idle', remote: false },
+    ...[...remotes.values()].map((body) => ({
+      id: body.id,
+      name: body.name,
+      x: body.group.position.x,
+      z: body.group.position.z,
+      anim: body.visual?.current ?? 'idle',
+      remote: true,
+    })),
+  ],
+  get room() { return connectedRoom; },
+  get netRole() { return net.role; },
+  preview: () => [...previews.values()].map((p) => ({
+    id: p.id,
+    clip: p.visual.current,
+    time: p.visual.actions[p.visual.current].time,
+  })),
+  previewPlay: (id: CharId, clip: ClipName) => {
+    const preview = previews.get(id);
+    if (!preview) return;
+    preview.holdUntil = performance.now() + 1600;
+    preview.visual.playClip(clip);
+  },
+  selectCharacter,
+  teleport: (x: number, z: number, yaw = 0) => {
+    player.x = x;
+    player.z = z;
+    player.y = terrainHeight(x, z);
+    player.grounded = true;
+    player.vy = 0;
+    camYaw = yaw;
+    const lookX = -Math.sin(yaw);
+    const lookZ = -Math.cos(yaw);
+    player.yaw = Math.atan2(lookX, lookZ);
+    camera.position.set(
+      x + Math.sin(yaw) * 6.9,
+      player.y + 2.4,
+      z + Math.cos(yaw) * 6.9,
+    );
+  },
+  get characterId() { return selected; },
+  clips: (id: CharId) => rigs?.[id].clips.map((c) => c.name) ?? [],
+};
+(window as unknown as { __DRYREACH__: typeof debug }).__DRYREACH__ = debug;
+
+document.querySelectorAll<HTMLButtonElement>('.card').forEach((card) => {
+  card.addEventListener('click', () => {
+    const id = card.dataset.char as CharId;
+    if (CHAR_IDS.includes(id)) selectCharacter(id);
+  });
+});
+
+document.getElementById('create')?.addEventListener('click', () => {
+  const code = makeCode();
+  codeInput.value = code;
+  location.hash = `room=${code}`;
+  showRoom(code);
+});
+document.getElementById('join')?.addEventListener('click', () => {
+  const code = codeInput.value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)) {
+    bootStatus.textContent = 'Room codes are 4 letters.';
+    return;
+  }
+  codeInput.value = code;
+  location.hash = `room=${code}`;
+  showRoom(code);
+  bootStatus.textContent = `Joining ${code}. Pick a body, then enter the grass.`;
+});
+nameInput.addEventListener('change', () => {
+  const next = nameInput.value.trim() || 'Walker 1';
+  localStorage.setItem(NAME_KEY, next);
+});
+enterBtn.addEventListener('click', () => {
+  beginPlay();
+});
+muteBtn.addEventListener('click', () => {
+  audio.unlock();
+  audio.toggleMute();
+  muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
+  muteBtn.textContent = audio.muted ? '♪' : '♫';
+});
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && started && !menuOpen) {
+    e.preventDefault();
+    openMenu();
+    return;
+  }
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.code === 'KeyM' && !e.repeat) {
+    audio.unlock();
+    audio.toggleMute();
+    muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
+    muteBtn.textContent = audio.muted ? '♪' : '♫';
+  }
+});
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && started && !menuOpen) openMenu();
+});
+canvas.addEventListener('click', () => {
+  if (!menuOpen) input.requestLock();
+});
+
+const hashed = readHash();
+if (hashed) {
+  codeInput.value = hashed;
+  showRoom(hashed);
+}
+
+let last = performance.now();
+function frame(now: number): void {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  resize();
+  if (rigs && started) {
+    if (!menuOpen) updatePlayer(dt);
+    updateRemotes();
+    audio.tick();
+    sendAcc += dt;
+    if (sendAcc >= 1 / 15) {
+      sendAcc = 0;
+      sendSnapshot();
+    }
+    updateRoomLabel();
+  }
+  if (!rigs || menuOpen) renderPreviews(dt);
+  else renderGame();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+loadRigs().then((loaded) => {
+  rigs = loaded;
+  setupPreviews(loaded);
+  enterBtn.disabled = false;
+  bootStatus.textContent = 'Four bodies are ready.';
+}).catch((err: unknown) => {
+  bootStatus.textContent = 'A body failed to arrive.';
+  console.error(err);
+});

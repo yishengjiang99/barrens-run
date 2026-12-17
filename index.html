@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Dryreach</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="menu">
+      <header class="mast">
+        <p class="eyebrow">Sun-baked grass · red stone · four roads</p>
+        <h1>Dryreach</h1>
+        <p class="lede">Choose a body. Step into the grass. Others with your room code will see you move.</p>
+      </header>
+
+      <div class="cards" id="cards">
+        <button class="card selected" type="button" data-char="outrunner">
+          <div class="preview" data-preview="outrunner"></div>
+          <div class="copy">
+            <h2>Outrunner</h2>
+            <p>Tall reach, bone-laced leather, a spear slung across the back.</p>
+          </div>
+        </button>
+        <button class="card" type="button" data-char="plainswalker">
+          <div class="preview" data-preview="plainswalker"></div>
+          <div class="copy">
+            <h2>Plainswalker</h2>
+            <p>Heavy shoulders, curved horns, and a hide cloak.</p>
+          </div>
+        </button>
+        <button class="card" type="button" data-char="bristle">
+          <div class="preview" data-preview="bristle"></div>
+          <div class="copy">
+            <h2>Bristle</h2>
+            <p>Short and stocky, a quilled back, a club in hand.</p>
+          </div>
+        </button>
+        <button class="card" type="button" data-char="strider">
+          <div class="preview" data-preview="strider"></div>
+          <div class="copy">
+            <h2>Strider</h2>
+            <p>A rider on a two-legged bird-lizard. The mount does the running.</p>
+          </div>
+        </button>
+      </div>
+
+      <div class="panel">
+        <label class="field">
+          <span>Name</span>
+          <input id="walker-name" maxlength="24" autocomplete="off" spellcheck="false" value="Walker 1" />
+        </label>
+        <div class="room-row">
+          <button id="create" type="button">Create room</button>
+          <button id="join" type="button">Join room</button>
+          <input id="code" maxlength="4" autocomplete="off" spellcheck="false" placeholder="K7QH" aria-label="Room code" />
+        </div>
+        <p id="room-info" hidden>
+          Room <strong id="room-code"></strong>
+          <span id="share"></span>
+        </p>
+        <p id="boot-status">Shaping the four bodies…</p>
+        <button id="enter" class="enter" type="button" disabled>Enter the grass</button>
+        <p class="hint">WASD move · mouse look · click attack · F use · Shift run</p>
+      </div>
+    </div>
+
+    <div id="hud" hidden>
+      <div id="room-label">Solo</div>
+      <canvas id="map" width="168" height="168" aria-label="Minimap"></canvas>
+      <div id="prompt" hidden></div>
+      <div id="toast" hidden></div>
+    </div>
+
+    <button id="mute" type="button" aria-label="Mute music" aria-pressed="false" title="Mute music">♫</button>
+    <div id="names"></div>
+
+    <div id="touch" aria-hidden="true">
+      <div id="stick"><div id="knob"></div></div>
+      <div id="lookpad"></div>
+      <div id="touch-buttons">
+        <button id="btn-jump" type="button">Jump</button>
+        <button id="btn-use" type="button">Use</button>
+        <button id="btn-attack" type="button">Strike</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

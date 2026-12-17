@@ -1209,6 +1209,12 @@ document.getElementById('btn-run')?.addEventListener('click', () => {
   const on = input.toggleRun();
   document.getElementById('btn-run')?.setAttribute('aria-pressed', on ? 'true' : 'false');
 });
+document.getElementById('btn-look')?.addEventListener('click', () => {
+  const steer = input.toggleSteer();
+  const btn = document.getElementById('btn-look');
+  btn?.setAttribute('aria-pressed', steer ? 'true' : 'false');
+  if (btn) btn.textContent = steer ? 'Steer' : 'Free';
+});
 document.getElementById('btn-mute')?.addEventListener('click', () => {
   audio.unlock();
   audio.toggleMute();
@@ -1233,6 +1239,7 @@ window.addEventListener('keydown', (e) => {
 });
 canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 window.addEventListener('gesturestart', (e: Event) => e.preventDefault());
+window.addEventListener('gesturechange', (e: Event) => e.preventDefault());
 
 const hashed = readHash();
 if (hashed) {
@@ -1247,7 +1254,7 @@ document.body.classList.toggle('touch', input.coarse);
 document.body.classList.add('menu-open');
 if (input.coarse) {
   const hint = document.querySelector('.hint');
-  if (hint) hint.textContent = 'Stick moves · push hard or Run to sprint · drag the right side to look · Menu pauses';
+  if (hint) hint.textContent = 'Stick moves · Steer turns with the drag · Free orbits · pinch zooms · tap a target';
 }
 window.addEventListener('beforeunload', () => net.stop());
 

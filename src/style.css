@@ -344,7 +344,7 @@ h1 {
   right: 0;
   top: 0;
   width: 58%;
-  bottom: 250px;
+  bottom: 310px;
   height: auto;
 }
 #touch-buttons {
@@ -363,7 +363,7 @@ h1 {
   font-size: 14px;
   touch-action: manipulation;
 }
-#btn-attack { grid-column: 1 / -1; }
+#btn-attack, #btn-look { grid-column: 1 / -1; }
 #btn-use.ready { box-shadow: 0 0 0 3px var(--ochre); }
 #btn-run[aria-pressed="true"] {
   background: linear-gradient(#e6c27a, #a56a28);

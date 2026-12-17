@@ -14,7 +14,7 @@ Live site (after the GitHub Pages workflow runs on `main`): <https://yishengjian
 - The **wheel** zooms the camera between 2.5 m and 16 m. **Shift** sprints the same `run` clip. **Space** is a short hop (no double jump).
 - **V** or the **Mic** button shares your microphone with people standing near you. The button is at least 44×44 px. Music mute does not silence voice.
 - **Esc** clears a selection, or opens the menu when nothing is selected. **M** or the speaker button mutes the music only. Footsteps and other effects keep playing.
-- Touch: the left stick is anchored under your thumb. A light push walks, and pushing past about three quarters of the pad (or the **Run** button) sprints. Drag the right side to look without turning the body. **Jump**, **Use**, **Strike**, **Mic**, music, and **Menu** sit in a thumb cluster at least 48 px tall. **Enter the grass** starts play on that tap and unlocks audio. The HUD keeps clear of the notch and the home bar.
+- Touch: the left stick is anchored under your thumb. A light push walks, and pushing past about three quarters of the pad (or the **Run** button) sprints. **Steer** (the default) makes a right-side drag turn the body with the camera; **Free** orbits the camera and leaves facing alone. A short tap selects a target. A two-finger pinch zooms between 2.5 m and 16 m without zooming the page. **Jump**, **Use**, **Strike**, **Mic**, music, and **Menu** sit in a thumb cluster at least 48 px tall. **Enter the grass** starts play on that tap and unlocks audio. The HUD keeps clear of the notch and the home bar.
 - Keys are tracked by `event.code` and cleared when the window blurs. The frame step is capped at 0.05 s.
 
 **Enter the grass** starts the music. The cursor is not locked.

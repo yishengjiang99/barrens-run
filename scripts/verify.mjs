@@ -155,7 +155,39 @@ try {
   await page.waitForTimeout(200);
   const origin = await page.evaluate(() => window.__DRYREACH__.position());
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(800);
+  await page.waitForFunction(() => {
+    const s = window.__DRYREACH__.animState();
+    return s.clip === 'run' && s.weight >= 0.95 && s.time > 0.08;
+  }, null, { timeout: 8000 });
+  const jog = await page.evaluate(() => window.__DRYREACH__.animState());
+  console.log('jog', jog);
+  check(jog.clip === 'run' && jog.weight >= 0.95, `W plays run at full weight (${jog.clip} w=${Number(jog.weight).toFixed(3)})`);
+  const poseA = await page.evaluate(() => ({ pose: window.__DRYREACH__.poseSample(), time: window.__DRYREACH__.animState().time }));
+  await page.waitForFunction((start) => {
+    const time = window.__DRYREACH__.animState().time;
+    const dur = window.__DRYREACH__.animState().duration || 1;
+    let delta = time - start;
+    if (delta < -dur * 0.5) delta += dur;
+    return delta > 0.12;
+  }, poseA.time, { timeout: 8000 });
+  const poseB = await page.evaluate(() => window.__DRYREACH__.poseSample());
+  let poseDelta = 0;
+  const poseN = Math.min(poseA.pose.length, poseB.length);
+  for (let i = 0; i < poseN; i++) poseDelta = Math.max(poseDelta, Math.abs(poseA.pose[i] - poseB[i]));
+  console.log('pose delta', poseDelta, 'samples', poseN);
+  check(poseN >= 9 && poseDelta > 0.04, `run pose changes across frames (delta ${poseDelta.toFixed(3)}, samples ${poseN})`);
+  await page.keyboard.down('ShiftLeft');
+  await page.waitForFunction(() => {
+    const s = window.__DRYREACH__.animState();
+    return s.clip === 'run' && s.weight >= 0.95 && s.timeScale > 1.2;
+  }, null, { timeout: 8000 });
+  const sprint = await page.evaluate(() => window.__DRYREACH__.animState());
+  console.log('sprint', sprint);
+  check(
+    sprint.clip === 'run' && sprint.weight >= 0.95 && sprint.timeScale > jog.timeScale + 0.2,
+    `Shift+W sprints the run clip (scale ${jog.timeScale} -> ${sprint.timeScale}, w=${Number(sprint.weight).toFixed(3)})`,
+  );
+  await page.keyboard.up('ShiftLeft');
   const afterW = await page.evaluate(() => window.__DRYREACH__.position());
   check(afterW.z < origin.z - 0.35, `W moves forward (z ${origin.z.toFixed(2)} -> ${afterW.z.toFixed(2)})`);
 
@@ -209,13 +241,14 @@ try {
   await page.evaluate(() => window.__DRYREACH__.setCamYaw(0));
 
   await page.mouse.click(720, 500);
-  await page.waitForTimeout(200);
-  let anim = await page.evaluate(() => window.__DRYREACH__.anim);
-  if (anim !== 'attack') {
-    await page.evaluate(() => {
-      document.getElementById('view').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
-    });
-    await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    document.getElementById('view').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+  });
+  let anim = 'idle';
+  try {
+    await page.waitForFunction(() => window.__DRYREACH__.anim === 'attack', null, { timeout: 3000 });
+    anim = 'attack';
+  } catch {
     anim = await page.evaluate(() => window.__DRYREACH__.anim);
   }
   check(anim === 'attack', `left click attacks (anim=${anim})`);
@@ -245,9 +278,13 @@ try {
   await page.click('#enter');
   await page.waitForFunction(() => window.__DRYREACH__.mode === 'play');
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(900);
+  let stepsAfter = stepsBefore;
+  for (let i = 0; i < 40; i++) {
+    stepsAfter = await page.evaluate(() => window.__DRYREACH__.audio().footsteps);
+    if (stepsAfter > stepsBefore) break;
+    await page.waitForTimeout(200);
+  }
   await page.keyboard.up('KeyW');
-  const stepsAfter = await page.evaluate(() => window.__DRYREACH__.audio().footsteps);
   const stillMuted = await page.evaluate(() => window.__DRYREACH__.audio());
   check(stepsAfter > stepsBefore && stillMuted.musicGain === 0, `footsteps continue while music is muted (${stepsBefore} -> ${stepsAfter})`);
 
@@ -276,6 +313,33 @@ try {
   const callsAfterShafts = await page.evaluate(() => window.__DRYREACH__.drawCalls);
   console.log('draw calls with shafts view', callsAfterShafts);
   check(callsAfterShafts > 5 && callsAfterShafts < 80, `light-shaft view stays under 80 draw calls (${callsAfterShafts})`);
+
+  for (const id of ['outrunner', 'plainswalker', 'bristle', 'strider']) {
+    await page.evaluate((charId) => {
+      window.__DRYREACH__.switchCharacter(charId);
+      window.__DRYREACH__.setShotOffset(1.15);
+      window.__DRYREACH__.setPitch(0.05);
+      window.__DRYREACH__.setCamDist(4.6);
+      window.__DRYREACH__.teleport(4, 10, 0.15);
+    }, id);
+    await page.keyboard.up('ShiftLeft');
+    await page.keyboard.down('KeyW');
+    await page.waitForFunction(() => {
+      const s = window.__DRYREACH__.animState();
+      const dur = s.duration || 1;
+      const frac = (s.time % dur) / dur;
+      return s.clip === 'run' && s.weight >= 0.95 && frac > 0.2 && frac < 0.32;
+    }, null, { timeout: 4000 });
+    await page.screenshot({ path: `${ART}/dryreach-run-${id}.png` });
+    console.log('saved run screenshot', id);
+    await page.keyboard.up('KeyW');
+    await page.waitForTimeout(120);
+  }
+  await page.evaluate(() => {
+    window.__DRYREACH__.setShotOffset(0);
+    window.__DRYREACH__.setCamDist(6.9);
+    window.__DRYREACH__.setPitch(0.34);
+  });
 
   // Two peers, fresh pages.
   const room = 'K7QH';
@@ -329,13 +393,13 @@ try {
       document.getElementById('view').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
     });
     let swung = false;
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 40; i++) {
       const animNow = await b.evaluate(() => window.__DRYREACH__.players().find((p) => p.remote)?.anim);
       if (animNow === 'attack') {
         swung = true;
         break;
       }
-      await b.waitForTimeout(80);
+      await b.waitForTimeout(100);
     }
     check(swung, 'remote page sees the swing');
     let exchanged = false;
@@ -360,7 +424,82 @@ try {
   if (aErr.length) console.log('a errors', aErr.slice(0, 8).join('\n'));
 
   await context.close();
+  await page.evaluate(() => window.__DRYREACH__.leave());
   await page.close();
+
+  // Bare URL: both travelers land in PUB1 without typing a code, and a full room rolls to PUB2.
+  const pub = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const p1 = await pub.newPage();
+  const p2 = await pub.newPage();
+  const p1Err = [];
+  const p2Err = [];
+  track(p1, p1Err);
+  track(p2, p2Err);
+  await p1.goto(BASE, { waitUntil: 'networkidle' });
+  await p2.goto(BASE, { waitUntil: 'networkidle' });
+  await waitReady(p1);
+  await waitReady(p2);
+  const bareHash = await p1.evaluate(() => location.hash);
+  check(!/room=/i.test(bareHash), `bare URL has no room hash (${bareHash})`);
+  const menuRoom = await p1.evaluate(() => document.getElementById('room-code').textContent);
+  check(menuRoom === 'PUB1', `menu offers the shared room (${menuRoom})`);
+  await p1.evaluate(() => window.__DRYREACH__.selectCharacter('outrunner'));
+  await p2.evaluate(() => window.__DRYREACH__.selectCharacter('bristle'));
+  await p1.fill('#walker-name', 'Walker 1');
+  await p2.fill('#walker-name', 'Walker 2');
+  await p1.click('#enter');
+  await p2.click('#enter');
+  await p1.waitForFunction(() => window.__DRYREACH__.mode === 'play');
+  await p2.waitForFunction(() => window.__DRYREACH__.mode === 'play');
+  let shared = false;
+  for (let i = 0; i < 40; i++) {
+    const room1 = await p1.evaluate(() => window.__DRYREACH__.room);
+    const room2 = await p2.evaluate(() => window.__DRYREACH__.room);
+    const seen1 = await p1.evaluate(() => window.__DRYREACH__.players().filter((p) => p.remote).length);
+    const seen2 = await p2.evaluate(() => window.__DRYREACH__.players().filter((p) => p.remote).length);
+    if (room1 === 'PUB1' && room2 === 'PUB1' && seen1 >= 1 && seen2 >= 1) {
+      shared = true;
+      console.log('public rooms', room1, room2, await p1.evaluate(() => window.__DRYREACH__.netRole), await p2.evaluate(() => window.__DRYREACH__.netRole));
+      break;
+    }
+    await p1.waitForTimeout(500);
+  }
+  check(shared, 'two bare pages land in PUB1 and see each other');
+  if (shared) {
+    const label = await p1.evaluate(() => document.getElementById('room-label').textContent);
+    check(/PUB1\s*·\s*2\/6/.test(label), `HUD shows PUB1 · 2/6 (${label})`);
+    await p1.keyboard.down('KeyW');
+    await p1.waitForTimeout(700);
+    let remoteRun = false;
+    let remoteMoved = false;
+    const beforeRemote = await p2.evaluate(() => window.__DRYREACH__.players().find((p) => p.remote));
+    for (let i = 0; i < 20; i++) {
+      const remote = await p2.evaluate(() => window.__DRYREACH__.players().find((p) => p.remote));
+      if (remote?.anim === 'run') remoteRun = true;
+      if (beforeRemote && remote && Math.hypot(remote.x - beforeRemote.x, remote.z - beforeRemote.z) > 0.4) remoteMoved = true;
+      if (remoteRun && remoteMoved) break;
+      await p2.waitForTimeout(150);
+    }
+    await p1.keyboard.up('KeyW');
+    check(remoteRun && remoteMoved, `remote traveler in PUB1 runs (${remoteRun}) and moves (${remoteMoved})`);
+    await p1.keyboard.press('Escape');
+    await p1.waitForFunction(() => window.__DRYREACH__.mode === 'menu');
+    await p1.waitForFunction(() => /PUB1/.test(document.getElementById('room-code').textContent) && /2\/6/.test(document.getElementById('room-code').textContent), null, { timeout: 3000 });
+    const menuCount = await p1.evaluate(() => document.getElementById('room-code').textContent);
+    check(/PUB1/.test(menuCount) && /2\/6/.test(menuCount), `menu shows the live count (${menuCount})`);
+
+    const joinerIsP1 = (await p1.evaluate(() => window.__DRYREACH__.netRole)) !== 'host';
+    const joiner = joinerIsP1 ? p1 : p2;
+    await joiner.evaluate(() => window.__DRYREACH__.receiveFull('PUB1'));
+    await joiner.waitForFunction(() => window.__DRYREACH__.room === 'PUB2', null, { timeout: 15000 });
+    const overflowRoom = await joiner.evaluate(() => window.__DRYREACH__.room);
+    const overflowRole = await joiner.evaluate(() => window.__DRYREACH__.netRole);
+    check(overflowRoom === 'PUB2', `full PUB1 rolls the joiner to PUB2 (room ${overflowRoom}, role ${overflowRole})`);
+  }
+  if (p1Err.length) console.log('p1 errors', p1Err.slice(0, 8).join('\n'));
+  if (p2Err.length) console.log('p2 errors', p2Err.slice(0, 8).join('\n'));
+  check(p1Err.length === 0 && p2Err.length === 0, `public room adds no console errors (${p1Err.length + p2Err.length})`);
+  await pub.close();
 } finally {
   await browser.close();
   server.kill('SIGTERM');

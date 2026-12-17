@@ -1,5 +1,6 @@
 import Peer, { type DataConnection } from 'peerjs';
 import type { CharId, ClipName } from './actors';
+import { ROOM_CAPACITY, hostAcceptsJoin } from './rooms';
 
 /** Public PeerJS broker. Host id is deterministic from the room code. */
 const BROKER = {
@@ -45,6 +46,18 @@ interface Bye {
   t: 'bye';
   id: string;
 }
+interface Full {
+  t: 'full';
+  room: string;
+  count: number;
+  capacity: number;
+}
+interface Census {
+  t: 'census';
+  room: string;
+  count: number;
+  capacity: number;
+}
 export interface SfxEvent {
   type: 'sfx';
   sfxId: string;
@@ -58,7 +71,7 @@ export interface SfxEvent {
 interface SfxMsg extends SfxEvent {
   t: 'sfx';
 }
-type Msg = Hello | Roster | SnapMsg | Bye | SfxMsg;
+type Msg = Hello | Roster | SnapMsg | Bye | SfxMsg | Full | Census;
 
 export type NetRole = 'solo' | 'connecting' | 'host' | 'member';
 
@@ -85,12 +98,18 @@ function memberId(room: string): string {
 export class RoomClient {
   role: NetRole = 'solo';
   myId = 'local';
+  /** Players in this room, including ourselves. The host's census is authoritative. */
+  occupants = 1;
   peer: Peer | null = null;
   private links = new Map<string, DataConnection>();
   private known = new Map<string, { characterId: CharId; name: string }>();
+  /** Connections the host has accepted but that have not said hello yet. */
+  private pendingJoins = new Set<string>();
   private gone = new Set<string>();
   private retries = new Map<string, number>();
   private leaving = false;
+  /** Set while rolling from a full public room so a closed socket does not reclaim it. */
+  private overflowing = false;
   private room: string | null = null;
   private characterId: CharId = 'outrunner';
   private displayName = 'Walker 1';
@@ -99,6 +118,9 @@ export class RoomClient {
   onLeave: (id: string) => void = () => {};
   onRole: (role: NetRole) => void = () => {};
   onSfx: (event: SfxEvent) => void = () => {};
+  /** The host refused us because the room already holds ROOM_CAPACITY players. */
+  onRoomFull: (room: string) => void = () => {};
+  onCensus: (count: number, capacity: number) => void = () => {};
 
   get linkCount(): number {
     let n = 0;
@@ -117,6 +139,11 @@ export class RoomClient {
     this.displayName = name;
     this.room = room;
     this.leaving = false;
+    this.overflowing = false;
+    this.pendingJoins.clear();
+    this.known.clear();
+    this.gone.clear();
+    this.occupants = 1;
     if (!room) {
       this.role = 'solo';
       this.myId = 'local';
@@ -185,14 +212,15 @@ export class RoomClient {
       this.myId = id;
       this.setRole('host');
       this.known.set(id, { characterId: this.characterId, name: this.displayName });
+      this.noteOccupants(this.known.size);
     });
     peer.on('connection', (conn) => this.attach(conn));
     peer.on('disconnected', () => {
-      if (!this.leaving) {
-        try { peer.reconnect(); } catch { /* broker will retry */ }
-      }
+      if (this.peer !== peer || this.leaving || this.overflowing) return;
+      try { peer.reconnect(); } catch { /* broker will retry */ }
     });
     peer.on('error', (err: { type?: string }) => {
+      if (this.peer !== peer || this.leaving || this.overflowing) return;
       if (err.type === 'unavailable-id' && !settled) {
         settled = true;
         this.destroyPeer();
@@ -220,11 +248,11 @@ export class RoomClient {
     });
     peer.on('connection', (conn) => this.attach(conn));
     peer.on('disconnected', () => {
-      if (!this.leaving) {
-        try { peer.reconnect(); } catch { /* ignore */ }
-      }
+      if (this.peer !== peer || this.leaving || this.overflowing) return;
+      try { peer.reconnect(); } catch { /* ignore */ }
     });
     peer.on('error', (err: { type?: string }) => {
+      if (this.peer !== peer || this.leaving || this.overflowing) return;
       if (err.type === 'peer-unavailable' && this.room) {
         console.warn('dryreach host missing, claiming room');
         this.destroyPeer();
@@ -244,12 +272,64 @@ export class RoomClient {
     if (peer && !peer.destroyed) peer.destroy();
   }
 
+  private occupantSlots(): number {
+    return this.known.size + this.pendingJoins.size;
+  }
+
+  private noteOccupants(count: number): void {
+    this.occupants = Math.max(1, count);
+    this.onCensus(this.occupants, ROOM_CAPACITY);
+  }
+
+  private rejectFull(conn: DataConnection): void {
+    const msg: Full = {
+      t: 'full',
+      room: this.room ?? '',
+      count: this.known.size,
+      capacity: ROOM_CAPACITY,
+    };
+    const finish = () => {
+      try { conn.send(msg); } catch { /* already closing */ }
+      window.setTimeout(() => {
+        try { conn.close(); } catch { /* gone */ }
+      }, 40);
+    };
+    if (conn.open) finish();
+    else conn.on('open', finish);
+  }
+
+  /** Same path as a host `full` message. Tests use this to prove overflow. */
+  receiveFull(room: string): void {
+    this.onData({ t: 'full', room, count: ROOM_CAPACITY, capacity: ROOM_CAPACITY });
+  }
+
+  private broadcastCensus(): void {
+    if (this.role !== 'host' || !this.room) return;
+    const msg: Census = {
+      t: 'census',
+      room: this.room,
+      count: this.known.size,
+      capacity: ROOM_CAPACITY,
+    };
+    this.noteOccupants(msg.count);
+    for (const conn of this.links.values()) {
+      if (conn.open) {
+        try { conn.send(msg); } catch { /* ignore a closed socket */ }
+      }
+    }
+  }
+
   private attach(conn: DataConnection): void {
     const pid = conn.peer;
     if (!pid || pid === this.myId || this.gone.has(pid)) {
       conn.close();
       return;
     }
+    if (this.role === 'host' && !hostAcceptsJoin(this.occupantSlots())) {
+      this.rejectFull(conn);
+      return;
+    }
+    if (this.role === 'host') this.pendingJoins.add(pid);
     const existing = this.links.get(pid);
     if (existing && existing !== conn) {
       if (existing.open) {
@@ -271,8 +351,9 @@ export class RoomClient {
     });
     conn.on('data', (raw: unknown) => this.onData(raw));
     conn.on('close', () => {
+      this.pendingJoins.delete(pid);
       if (this.links.get(pid) === conn) this.links.delete(pid);
-      if (this.leaving || this.gone.has(pid)) {
+      if (this.leaving || this.overflowing || this.gone.has(pid)) {
         this.onLeave(pid);
         return;
       }
@@ -312,6 +393,7 @@ export class RoomClient {
     if (!raw || typeof raw !== 'object') return;
     const msg = raw as Msg;
     if (msg.t === 'hello') {
+      this.pendingJoins.delete(msg.id);
       this.known.set(msg.id, { characterId: msg.characterId, name: msg.name });
       this.gone.delete(msg.id);
       this.onHello(msg.id, msg.characterId, msg.name);
@@ -321,7 +403,15 @@ export class RoomClient {
         for (const other of this.links.values()) {
           if (other.open && other.peer !== msg.id) this.sendRoster(other);
         }
+        this.broadcastCensus();
       }
+    } else if (msg.t === 'full') {
+      if (this.overflowing) return;
+      this.overflowing = true;
+      this.leaving = true;
+      this.onRoomFull(this.room || msg.room);
+    } else if (msg.t === 'census') {
+      if (this.role !== 'host') this.noteOccupants(msg.count);
     } else if (msg.t === 'roster') {
       for (const member of msg.members) {
         this.known.set(member.id, { characterId: member.characterId, name: member.name });
@@ -341,10 +431,12 @@ export class RoomClient {
     } else if (msg.t === 'bye') {
       this.gone.add(msg.id);
       this.known.delete(msg.id);
+      this.pendingJoins.delete(msg.id);
       const conn = this.links.get(msg.id);
       this.links.delete(msg.id);
       conn?.close();
       this.onLeave(msg.id);
+      if (this.role === 'host') this.broadcastCensus();
     }
   }
 }

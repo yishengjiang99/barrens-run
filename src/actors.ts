@@ -54,6 +54,8 @@ export class CharacterVisual {
   locomotion: ClipName = 'idle';
   attacking = false;
   private attackUntil = 0;
+  /** Mixer time when the crossfade has finished and the active clip is pinned at weight 1. */
+  private fadeUntil = 0;
   height: number;
 
   constructor(template: RigTemplate) {
@@ -97,11 +99,17 @@ export class CharacterVisual {
     });
   }
 
-  /** Local body only. Crossfades idle, walk, and run from speed. */
-  updateLocal(dt: number, desired: ClipName): void {
+  /**
+   * Local body only. Crossfades idle, walk, and run.
+   * `timeScale` speeds the same clip (jog vs sprint) without restarting it.
+   */
+  updateLocal(dt: number, desired: ClipName, timeScale = 1): void {
     this.locomotion = desired;
-    if (!this.attacking && this.current !== desired) this.fadeTo(desired, 0.18);
+    const loco = this.actions[desired];
+    if (loco) loco.setEffectiveTimeScale(timeScale);
+    if (!this.attacking && this.current !== desired) this.fadeTo(desired, 0.12);
     this.mixer.update(dt);
+    this.pinWeights();
     if (this.attacking) {
       const atk = this.actions.attack;
       const dur = atk.getClip().duration || 0.5;
@@ -109,9 +117,31 @@ export class CharacterVisual {
       const finished = atk.paused || atk.time >= dur - 0.04;
       if (!held && (finished || (this.current !== 'attack' && this.current !== 'hit'))) {
         this.attacking = false;
-        if (this.current !== this.locomotion) this.fadeTo(this.locomotion, 0.12);
+        if (this.current !== this.locomotion) this.fadeTo(this.locomotion, 0.1);
       }
     }
+  }
+
+  /** Local bone rotations, so a stride shows up even when the joint itself stays put. */
+  poseSample(): number[] {
+    this.root.traverse((obj) => {
+      const mesh = obj as THREE.SkinnedMesh;
+      if (mesh.isSkinnedMesh) mesh.skeleton.update();
+    });
+    const hits: number[] = [];
+    this.root.traverse((obj) => {
+      const bone = obj as THREE.Bone;
+      if (!bone.isBone) return;
+      if (!/thigh|shin|foot|upper_arm|tail|neck/i.test(bone.name)) return;
+      const q = bone.quaternion;
+      hits.push(
+        Math.round(q.x * 1000) / 1000,
+        Math.round(q.y * 1000) / 1000,
+        Math.round(q.z * 1000) / 1000,
+        Math.round(q.w * 1000) / 1000,
+      );
+    });
+    return hits;
   }
 
   /** Used by the menu cards and the attack button. */
@@ -142,15 +172,17 @@ export class CharacterVisual {
     const next = this.actions.attack;
     const prev = this.actions[this.current];
     next.enabled = true;
+    next.paused = false;
     next.setLoop(THREE.LoopOnce, 1);
     next.clampWhenFinished = true;
     next.reset();
     next.setEffectiveWeight(1);
     next.play();
-    if (prev && prev !== next) prev.crossFadeTo(next, 0.08, false);
+    if (prev && prev !== next) next.crossFadeFrom(prev, 0.08, false);
     this.current = 'attack';
     this.attacking = true;
     this.attackUntil = performance.now() + 650;
+    this.fadeUntil = performance.now() + 80;
   }
 
   /**
@@ -171,8 +203,10 @@ export class CharacterVisual {
     const action = this.actions[name];
     const dur = action.getClip().duration || 1;
     action.time = ((time % dur) + dur) % dur;
+    action.paused = false;
     this.current = name;
     this.attacking = name === 'attack' || name === 'hit';
+    // dt 0 still samples the pose at action.time, which is the snapshot clock.
     this.mixer.update(0);
   }
 
@@ -180,18 +214,39 @@ export class CharacterVisual {
     if (this.current === name) return;
     const next = this.actions[name];
     const prev = this.actions[this.current];
+    next.enabled = true;
+    next.paused = false;
     if (name === 'attack' || name === 'hit') {
       next.setLoop(THREE.LoopOnce, 1);
       next.clampWhenFinished = true;
     } else {
       next.setLoop(THREE.LoopRepeat, Infinity);
+      next.clampWhenFinished = false;
     }
-    next.enabled = true;
+    // Weight is the base; the fade interpolant multiplies it. Set 1 first,
+    // then schedule 0→1, otherwise setEffectiveWeight cancels the fade.
     next.reset();
     next.setEffectiveWeight(1);
     next.play();
-    if (prev && prev !== next) prev.crossFadeTo(next, duration, false);
+    if (prev && prev !== next && prev.enabled) prev.crossFadeTo(next, duration, false);
     this.current = name;
     this.attacking = name === 'attack' || name === 'hit';
+    this.fadeUntil = performance.now() + duration * 1000;
+  }
+
+  /** After the crossfade, the playing clip is exactly weight 1 and the others are 0. */
+  private pinWeights(): void {
+    if (this.attacking) return;
+    if (performance.now() < this.fadeUntil) return;
+    for (const key of CLIP_NAMES) {
+      const action = this.actions[key];
+      const target = key === this.current ? 1 : 0;
+      // A finished fadeOut leaves weight at 1 and disables the action.
+      // Enabling it again would bring that clip back, so write the weight itself.
+      if (Math.abs(action.weight - target) > 0.001 || Math.abs(action.getEffectiveWeight() - target) > 0.001) {
+        action.enabled = true;
+        action.setEffectiveWeight(target);
+      }
+    }
   }
 }

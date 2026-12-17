@@ -158,7 +158,8 @@ h1 {
 }
 #code { width: 110px; text-transform: uppercase; }
 
-#room-info { color: #eadcc4; }
+#room-info { color: #eadcc4; font-size: 18px; }
+#room-code { letter-spacing: 0.08em; }
 #share { display: block; margin-top: 4px; word-break: break-all; color: var(--ochre); font-size: 14px; }
 #boot-status { min-height: 1.2em; color: #e4d3b6; }
 
@@ -184,11 +185,13 @@ h1 {
   position: absolute;
   top: 16px;
   left: 16px;
-  background: rgba(42, 16, 12, 0.72);
-  border: 1px solid rgba(243, 234, 215, 0.3);
-  padding: 8px 12px;
+  background: rgba(42, 16, 12, 0.82);
+  border: 1px solid rgba(243, 234, 215, 0.45);
+  padding: 10px 14px;
   border-radius: 10px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
+  font-size: 20px;
+  font-weight: 700;
 }
 #map {
   position: absolute;

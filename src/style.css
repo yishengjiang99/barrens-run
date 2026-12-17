@@ -366,54 +366,60 @@ h1 {
 }
 
 #touch { display: none; position: fixed; inset: 0; z-index: 4; pointer-events: none; touch-action: none; }
-#stick, #lookpad, #touch-buttons { pointer-events: auto; touch-action: none; }
+#stick, #touch-buttons, #touch button { pointer-events: auto; touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #stick {
   position: absolute;
-  left: calc(16px + env(safe-area-inset-left, 0px));
-  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-  width: 128px;
-  height: 128px;
+  left: calc(22px + env(safe-area-inset-left, 0px));
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  width: 132px;
+  height: 132px;
   border-radius: 50%;
-  background: rgba(42, 16, 12, 0.45);
-  border: 1px solid rgba(243, 234, 215, 0.4);
+  background: rgba(42, 16, 12, 0.28);
+  border: 2px solid rgba(243, 234, 215, 0.45);
   display: grid;
   place-items: center;
 }
+#stick.sprinting { border-color: #e6c27a; box-shadow: 0 0 0 6px rgba(230, 194, 122, 0.45); }
 #knob {
-  width: 52px;
-  height: 52px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
-  background: rgba(215, 160, 74, 0.85);
+  background: rgba(215, 160, 74, 0.88);
 }
-#lookpad {
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 58%;
-  bottom: 310px;
-  height: auto;
-}
-#touch-buttons {
-  position: absolute;
-  right: calc(12px + env(safe-area-inset-right, 0px));
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  width: 168px;
-}
+#touch-buttons { position: absolute; inset: 0; pointer-events: none; }
 #touch button {
+  position: absolute;
   min-width: 48px;
   min-height: 48px;
-  padding: 8px 6px;
-  font-size: 14px;
-  touch-action: manipulation;
+  padding: 6px;
+  font-size: 13px;
+  border-radius: 50%;
+  pointer-events: auto;
 }
-#btn-attack, #btn-look { grid-column: 1 / -1; }
+#btn-jump { width: 64px; height: 64px; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); font-size: 15px; }
+#btn-attack { width: 52px; height: 52px; right: calc(22px + env(safe-area-inset-right, 0px)); bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+#btn-use { width: 52px; height: 52px; right: calc(92px + env(safe-area-inset-right, 0px)); bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+#btn-menu { width: 48px; height: 48px; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }
+#btn-run { width: 48px; height: 48px; right: calc(70px + env(safe-area-inset-right, 0px)); bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }
+#btn-mic { width: 48px; height: 48px; right: calc(124px + env(safe-area-inset-right, 0px)); bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }
+#btn-mute { width: 48px; height: 48px; right: calc(178px + env(safe-area-inset-right, 0px)); bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }
 #btn-use.ready { box-shadow: 0 0 0 3px var(--ochre); }
 #btn-run[aria-pressed="true"] {
   background: linear-gradient(#e6c27a, #a56a28);
   color: #2a100c;
+}
+@media (min-width: 700px) {
+  #stick { width: 168px; height: 168px; }
+  #knob { width: 64px; height: 64px; }
+  #btn-jump { width: 76px; height: 76px; right: calc(22px + env(safe-area-inset-right, 0px)); bottom: calc(22px + env(safe-area-inset-bottom, 0px)); }
+  #btn-attack, #btn-use { width: 64px; height: 64px; }
+  #btn-attack { right: calc(28px + env(safe-area-inset-right, 0px)); bottom: calc(116px + env(safe-area-inset-bottom, 0px)); }
+  #btn-use { right: calc(112px + env(safe-area-inset-right, 0px)); bottom: calc(34px + env(safe-area-inset-bottom, 0px)); }
+  #btn-menu, #btn-run, #btn-mic, #btn-mute { width: 56px; height: 56px; bottom: calc(200px + env(safe-area-inset-bottom, 0px)); }
+  #btn-menu { right: calc(22px + env(safe-area-inset-right, 0px)); }
+  #btn-run { right: calc(86px + env(safe-area-inset-right, 0px)); }
+  #btn-mic { right: calc(150px + env(safe-area-inset-right, 0px)); }
+  #btn-mute { right: calc(214px + env(safe-area-inset-right, 0px)); }
 }
 
 body.touch #touch { display: block; }

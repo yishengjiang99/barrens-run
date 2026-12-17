@@ -152,12 +152,12 @@ try {
   const audio0 = await page.evaluate(() => window.__DRYREACH__.audio());
   check(audio0.running, `audio running (state gain ${audio0.musicGain})`);
   let score = audio0;
-  for (let i = 0; i < 40 && !(score.soundtrack === 'track' && score.scorePlaying); i++) {
+  for (let i = 0; i < 40 && score.soundtrack !== 'live'; i++) {
     await page.waitForTimeout(100);
     score = await page.evaluate(() => window.__DRYREACH__.audio());
   }
-  console.log('soundtrack', score.soundtrack, score.musicDuration, score.musicGain);
-  check(score.soundtrack === 'track' && score.musicDuration > 100 && score.scorePlaying, `Red Mesa Dusk is playing (${score.soundtrack}, ${Number(score.musicDuration).toFixed(1)}s)`);
+  console.log('soundtrack', score.soundtrack, score.mood, score.phrase, score.musicGain);
+  check(score.soundtrack === 'live' && score.mood && score.phrase, `live score is playing (${score.soundtrack}, ${score.mood}, ${score.phrase})`);
   check(score.musicGain > 0 && score.musicGain < 0.5, `score sits under the ambience (gain ${score.musicGain})`);
 
   await page.screenshot({ path: `${ART}/dryreach-junction.png` });
@@ -383,21 +383,31 @@ try {
   }
   await page.keyboard.up('KeyW');
   const stillMuted = await page.evaluate(() => window.__DRYREACH__.audio());
-  check(stepsAfter > stepsBefore && stillMuted.musicGain === 0 && stillMuted.soundtrack === 'track', `footsteps continue while music is muted (${stepsBefore} -> ${stepsAfter})`);
+  check(stepsAfter > stepsBefore && stillMuted.musicGain === 0 && stillMuted.soundtrack === 'live', `footsteps continue while music is muted (${stepsBefore} -> ${stepsAfter})`);
   await page.keyboard.press('KeyM');
   const restored = await page.evaluate(() => window.__DRYREACH__.audio());
-  check(!restored.muted && restored.soundtrack === 'track' && restored.musicGain > 0 && restored.musicGain < 0.5 && restored.sfxGain > 0, `unmute brings only the score back (gain ${restored.musicGain})`);
+  check(!restored.muted && restored.soundtrack === 'live' && restored.musicGain > 0 && restored.musicGain < 0.5 && restored.sfxGain > 0, `unmute brings only the score back (gain ${restored.musicGain})`);
+  await page.click('#score-mode');
+  let recorded = await page.evaluate(() => window.__DRYREACH__.audio());
+  for (let i = 0; i < 40 && !(recorded.soundtrack === 'track' && recorded.scorePlaying); i++) {
+    await page.waitForTimeout(100);
+    recorded = await page.evaluate(() => window.__DRYREACH__.audio());
+  }
+  check(recorded.soundtrack === 'track' && recorded.musicDuration > 100 && recorded.scorePlaying && recorded.musicGain > 0 && recorded.musicGain < 0.5, `Track plays Red Mesa Dusk (${recorded.soundtrack}, ${Number(recorded.musicDuration).toFixed(1)}s, gain ${recorded.musicGain})`);
+  await page.click('#score-mode');
+  const backLive = await page.evaluate(() => window.__DRYREACH__.audio());
+  check(backLive.soundtrack === 'live', `Live score returns (${backLive.soundtrack})`);
 
   check(errors.length === playErrorsAtEnter || errors.length === 0, `gameplay adds no console errors (total ${errors.length})`);
   const zoneSpots = [
-    [0, 0, 'Four-Roads Crossing'],
-    [-146, 16, 'Bristle Camp'],
-    [78, -138, 'Red Mesa Overlook'],
-    [112, -56, 'Sunstone Ruins'],
-    [122, 96, 'Bone Flats'],
-    [24, 162, 'Drybed Oasis'],
+    [0, 0, 'Four-Roads Crossing', 'crossing'],
+    [-146, 16, 'Bristle Camp', 'camp'],
+    [78, -138, 'Red Mesa Overlook', 'overlook'],
+    [112, -56, 'Sunstone Ruins', 'ruins'],
+    [122, 96, 'Bone Flats', 'flats'],
+    [24, 162, 'Drybed Oasis', 'oasis'],
   ];
-  for (const [x, z, name] of zoneSpots) {
+  for (const [x, z, name, id] of zoneSpots) {
     const got = await page.evaluate(({ x, z }) => {
       window.__DRYREACH__.teleport(x, z, 0);
       const zone = window.__DRYREACH__.zone();
@@ -405,6 +415,9 @@ try {
       return { name: zone && zone.name, weights: weights.map((w) => w.id).length };
     }, { x, z });
     check(got.name === name && got.weights === 6, `zone ${name} (${got.name})`);
+    await page.waitForTimeout(1000);
+    const mood = await page.evaluate(() => window.__DRYREACH__.audio().mood);
+    check(mood === id, `music mood follows ${name} (${mood})`);
   }
   if (errors.length) console.log('errors so far', errors.slice(0, 12).join('\n'));
 

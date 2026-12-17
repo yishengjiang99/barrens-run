@@ -166,7 +166,7 @@ h1 {
 }
 
 .room-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.room-row button, #mute, #touch button, #enter {
+.room-row button, #mute, #score-mode, #touch button, #enter {
   font: inherit;
   color: var(--bone);
   background: linear-gradient(#8d3a2c, #6a241c);
@@ -294,6 +294,18 @@ h1 {
   align-items: center;
   gap: 8px;
   pointer-events: auto;
+}
+#score-mode {
+  position: relative;
+  z-index: 31;
+  height: 48px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  pointer-events: auto;
+  font-family: Georgia, "Palatino Linotype", Palatino, serif;
+  font-size: 14px;
+  letter-spacing: 0.06em;
 }
 #mute, #mic {
   position: relative;

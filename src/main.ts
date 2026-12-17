@@ -130,6 +130,7 @@ let roomFull = false;
 /** Extra yaw on the chase camera so a run reads from a back quarter, not dead center. */
 let shotOffset = 0;
 let camDist = 6.9;
+let travel = 0;
 let camDistGoal = 6.9;
 let drawCalls = 0;
 let promptText: string | null = null;
@@ -695,6 +696,7 @@ function updatePlayer(dt: number): void {
   const gait: ClipName = !moving ? 'idle' : sprint || stickMag >= 0.48 || Math.hypot(axis.forward, axis.strafe) > 0.2 ? 'run' : 'walk';
   const gaitRate = gait === 'run' ? (sprint ? 1.58 : 1) : 1;
   const speed = gait === 'run' ? (sprint ? 12.4 : 7.5) : gait === 'walk' ? 3.5 : 0;
+  travel = gait === 'run' ? 1 : gait === 'walk' ? 0.42 : 0;
   const resolved = resolveCollision(player.x + move.x * speed * dt, player.z + move.z * speed * dt, 0.42);
   player.x = resolved.x;
   player.z = resolved.z;
@@ -1154,6 +1156,9 @@ const debug = {
     soundtrack: audio.soundtrack,
     musicDuration: audio.musicDuration,
     scorePlaying: audio.scorePlaying,
+    mood: audio.mood,
+    phrase: audio.phrase,
+    blend: audio.blend,
   }),
   zone: () => dominantZone(player.x, player.z),
   zoneWeights: () => zoneWeights(player.x, player.z),
@@ -1281,6 +1286,18 @@ function syncMute(): void {
   if (touchMute) touchMute.textContent = audio.muted ? '♪' : '♫';
 }
 
+const scoreModeBtn = document.getElementById('score-mode') as HTMLButtonElement;
+function syncScoreMode(): void {
+  const mode = audio.soundtrack;
+  scoreModeBtn.textContent = mode === 'live' ? 'Live' : 'Track';
+  scoreModeBtn.setAttribute('aria-pressed', mode === 'track' ? 'true' : 'false');
+}
+scoreModeBtn.addEventListener('click', () => {
+  audio.unlock();
+  audio.toggleMusicMode();
+  syncScoreMode();
+});
+
 muteBtn.addEventListener('click', () => {
   audio.unlock();
   audio.toggleMute();
@@ -1366,7 +1383,9 @@ function frame(now: number): void {
     }
     audio.updateVoices(heard);
     syncMic();
-    audio.tick();
+    const elevation = Math.max(0, Math.min(1, (player.y - 0.3) / 14));
+    audio.setScene(zoneWeights(player.x, player.z), elevation, menuOpen ? 0 : travel);
+    audio.tick(dt);
     if (!menuOpen) updateRegion();
     sendAcc += dt;
     if (sendAcc >= 1 / 15) {

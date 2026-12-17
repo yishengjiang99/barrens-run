@@ -130,11 +130,9 @@ Late-afternoon sun, ACES filmic grading, soft shadows, drifting dust, and reddis
 
 ## Music
 
-**Red Mesa Dusk** (`public/music/dryreach-savanna.mp3`) is the background score: 2:10, D Dorian, 68 BPM, mastered at -16.5 LUFS. **Enter the grass** starts the audio context, fetches the file from `import.meta.env.BASE_URL + 'music/dryreach-savanna.mp3'`, and fades it in over a few seconds. Each loop overlaps the next by about 3.5 seconds so the join does not click. The file is already mixed, so it goes straight to the music bus and skips the plains reverb used by the fallback.
+**Enter the grass** starts a live generative score. It reads `zoneWeights` from `src/zones.ts` and crossfades the harmony, the drone, and which instruments speak as you walk. Four-Roads Crossing and the open grass stay in D Dorian: a low contrabass drone, sparse plucks, and a breathy flute between D4 and B4. Bristle Camp brings a frame-drum and conga pulse with a G/D fifth. Red Mesa Overlook and high ground open into slow horn swells and a wider plains reverb. Drybed Oasis leans D Mixolydian with softer plucks. Sunstone Ruins darkens to a Phrygian color, stone chimes, and a cello sigh. Bone Flats keeps a lonely pedal and short flute fragments. Phrases are question, breath, and answer, with a rest between them, so the line does not sit on a fixed loop. Running adds a little pulse. Standing still lets the drone and a soft pad take over.
 
-The bus sits about 5 dB under the wind bed. The speaker button, and **M**, mute that bus only. Wind, campfire, footsteps, and proximity voice stay up.
-
-If the mp3 cannot be fetched or decoded, the older synthesized loop takes its place: a ~90 second pattern in 6/8 with a hand drum, a low plucked string, a breathy flute, and a soft shaker, through a generated open-plains impulse. Inside the west camp a fifth-higher copy of that synthesized line still fades in. The flute is D Dorian, mostly fifths and the octave, with several bars of silence so the wind can be heard.
+The **Live / Track** button next to the speaker switches to **Red Mesa Dusk** (`public/music/dryreach-savanna.mp3`, 2:10, D Dorian, 68 BPM, -16.5 LUFS). That recording fades in on its own bus and crossfades each loop. The speaker button, and **M**, mute only the music bus. Wind, campfire, footsteps, and proximity voice stay up. If the mp3 cannot be fetched, Track falls back to the older synthesized loop.
 
 ## Sound effects
 

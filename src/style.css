@@ -201,6 +201,20 @@ h1 {
 }
 
 #hud { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+#target-plate {
+  position: absolute;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(42, 16, 12, 0.88);
+  border: 1px solid var(--ochre);
+  color: var(--bone);
+  letter-spacing: 0.08em;
+  font-size: 15px;
+  white-space: nowrap;
+}
 #room-label {
   position: absolute;
   top: calc(16px + env(safe-area-inset-top, 0px));

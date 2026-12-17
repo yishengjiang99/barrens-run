@@ -6,18 +6,18 @@ Live site (after the GitHub Pages workflow runs on `main`): <https://yishengjian
 
 ## Play
 
-- **W / ArrowUp** runs along the camera’s forward. **S / ArrowDown** runs back. A light touch on the stick still walks.
-- **A / ArrowLeft** strafes left on screen. **D / ArrowRight** strafes right on screen. These are strafes, not a tank turn.
-- **Mouse X** yaws the chase camera. **Mouse Y** pitches it, clamped so the camera cannot flip over.
-- The body turns smoothly toward the move direction. Hold the **right mouse button** to look around without turning the body.
-- **Left mouse** attacks. **Shift** sprints: the same `run` clip, played faster, at a quicker ground speed. **Space** is a short hop (no double jump).
+- **W / ArrowUp** runs forward along the direction the body is facing. **S / ArrowDown** runs back. Holding **both mouse buttons** does the same run, and releasing either one stops it.
+- **A / ArrowLeft** strafes left on screen. **D / ArrowRight** strafes right on screen. These stay strafes; they never tank-turn the body.
+- **Left-drag** orbits the camera and leaves the body facing where it was, so you can look behind you while you run. **Right-drag** turns the camera and the body together. Vertical drag pitches the camera, clamped so it cannot flip over. The cursor stays free.
+- **Left click** raycasts and selects a traveler, a grazer, a plains bird, or a camp object. A ring sits on the ground under it and the name shows in the HUD. A click on empty ground clears the selection.
+- **Right click** uses a chest, banner, drum, or water sack when it is within 4 m. Otherwise it swings, turning to face the selection when there is one. **F** still uses whatever is within 2.5 m.
+- The **wheel** zooms the camera between 2.5 m and 16 m. **Shift** sprints the same `run` clip. **Space** is a short hop (no double jump).
 - **V** or the **Mic** button shares your microphone with people standing near you. The button is at least 44×44 px. Music mute does not silence voice.
-- **F** uses a camp object or chest within 2.5 m: the camp banner, the hide drum, the water sack, and three chests. A prompt shows the object’s name when you are close enough.
-- **Esc** releases the mouse and opens the menu. **M** or the speaker button mutes the music only. Footsteps and other effects keep playing.
-- Touch: the left stick is anchored under your thumb. A light push walks, and pushing past about three quarters of the pad (or the **Run** button) sprints. Drag the right side to look. **Jump**, **Use**, **Strike**, **Mic**, music, and **Menu** sit in a thumb cluster at least 48 px tall. Phones do not use pointer lock; **Enter the grass** starts play on that tap and unlocks audio. The HUD keeps clear of the notch and the home bar.
+- **Esc** clears a selection, or opens the menu when nothing is selected. **M** or the speaker button mutes the music only. Footsteps and other effects keep playing.
+- Touch: the left stick is anchored under your thumb. A light push walks, and pushing past about three quarters of the pad (or the **Run** button) sprints. Drag the right side to look without turning the body. **Jump**, **Use**, **Strike**, **Mic**, music, and **Menu** sit in a thumb cluster at least 48 px tall. **Enter the grass** starts play on that tap and unlocks audio. The HUD keeps clear of the notch and the home bar.
 - Keys are tracked by `event.code` and cleared when the window blurs. The frame step is capped at 0.05 s.
 
-Click the scene (or **Enter the grass**) to lock the pointer and start the music.
+**Enter the grass** starts the music. The cursor is not locked.
 
 ## Run locally
 

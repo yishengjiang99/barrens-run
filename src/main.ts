@@ -65,6 +65,34 @@ sun.shadow.normalBias = 0.04;
 scene.add(sun);
 
 const camera = new THREE.PerspectiveCamera(56, 1, 0.12, 700);
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+const selectionRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.42, 0.58, 40),
+  new THREE.MeshBasicMaterial({
+    color: 0xd7a04a,
+    transparent: true,
+    opacity: 0.82,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  }),
+);
+selectionRing.rotation.x = -Math.PI / 2;
+selectionRing.visible = false;
+selectionRing.renderOrder = 3;
+scene.add(selectionRing);
+const targetPlate = document.getElementById('target-plate') as HTMLDivElement | null;
+const targetNameEl = document.getElementById('target-name') as HTMLElement | null;
+
+type Selection = {
+  kind: 'player' | 'chest' | 'prop' | 'bird' | 'beast';
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+};
+let selection: Selection | null = null;
 const world: WorldHandles = buildWorld(scene, sun);
 const input = new Input(canvas);
 const audio = new SavannaAudio();
@@ -101,6 +129,7 @@ let roomFull = false;
 /** Extra yaw on the chase camera so a run reads from a back quarter, not dead center. */
 let shotOffset = 0;
 let camDist = 6.9;
+let camDistGoal = 6.9;
 let drawCalls = 0;
 let promptText: string | null = null;
 let stepPhase = 0;
@@ -320,6 +349,7 @@ function ensureRemote(id: string, characterId: CharId, name: string): RemoteBody
   const bodyVisual = new CharacterVisual(rigs[characterId]);
   const group = new THREE.Group();
   group.add(bodyVisual.root);
+  group.userData.pick = { kind: 'player', id, name };
   scene.add(group);
   const body: RemoteBody = {
     id,
@@ -415,6 +445,143 @@ function stepSfx(run: boolean): void {
   });
 }
 
+const CLICK_USE = 4;
+const instanceMatrix = new THREE.Matrix4();
+const instancePos = new THREE.Vector3();
+
+function instancePoint(mesh: THREE.InstancedMesh, index: number): THREE.Vector3 {
+  mesh.getMatrixAt(index, instanceMatrix);
+  return instancePos.setFromMatrixPosition(instanceMatrix);
+}
+
+function pickFromObject(hit: THREE.Intersection): Selection | null {
+  const pickKind = hit.object.userData.pickKind as string | undefined;
+  if ((pickKind === 'bird' || pickKind === 'beast') && hit.instanceId != null) {
+    const mesh = hit.object as THREE.InstancedMesh;
+    const p = instancePoint(mesh, hit.instanceId).clone();
+    return {
+      kind: pickKind,
+      id: `${pickKind}-${hit.instanceId}`,
+      name: pickKind === 'bird' ? 'Plains bird' : 'Grazer',
+      x: p.x,
+      y: p.y,
+      z: p.z,
+    };
+  }
+  let obj: THREE.Object3D | null = hit.object;
+  while (obj) {
+    const pick = obj.userData.pick as { kind?: string; id?: string; name?: string } | undefined;
+    if (pick?.kind === 'chest' && pick.id) {
+      const chest = world.chests.find((c) => c.id === pick.id);
+      if (chest) {
+        return { kind: 'chest', id: chest.id, name: chest.name, x: chest.x, y: terrainHeight(chest.x, chest.z) + 0.4, z: chest.z };
+      }
+    }
+    if (pick?.kind === 'prop' && pick.id) {
+      const prop = world.props.find((item) => item.id === pick.id);
+      if (prop) {
+        return { kind: 'prop', id: prop.id, name: prop.name, x: prop.x, y: terrainHeight(prop.x, prop.z) + 0.5, z: prop.z };
+      }
+    }
+    if (pick?.kind === 'player' && pick.id) {
+      const body = remotes.get(pick.id);
+      if (body) {
+        return {
+          kind: 'player',
+          id: body.id,
+          name: body.name,
+          x: body.group.position.x,
+          y: body.group.position.y + 1,
+          z: body.group.position.z,
+        };
+      }
+    }
+    obj = obj.parent;
+  }
+  return null;
+}
+
+function rayPick(clientX: number, clientY: number): Selection | null {
+  const rect = canvas.getBoundingClientRect();
+  pointerNdc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+  pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+  raycaster.setFromCamera(pointerNdc, camera);
+  const list: THREE.Object3D[] = [world.creatures.birds, world.creatures.beasts];
+  for (const body of remotes.values()) list.push(body.group);
+  for (const chest of world.chests) list.push(chest.base, chest.lid);
+  for (const prop of world.props) list.push(prop.mesh);
+  const hits = raycaster.intersectObjects(list, true);
+  for (const hit of hits) {
+    const found = pickFromObject(hit);
+    if (found) return found;
+  }
+  return null;
+}
+
+function showSelection(next: Selection | null): void {
+  selection = next;
+  if (targetPlate && targetNameEl) {
+    targetPlate.hidden = !next;
+    targetNameEl.textContent = next?.name ?? '';
+  }
+  selectionRing.visible = !!next;
+  if (next) selectionRing.position.set(next.x, terrainHeight(next.x, next.z) + 0.07, next.z);
+}
+
+function refreshSelection(): void {
+  if (!selection) {
+    selectionRing.visible = false;
+    return;
+  }
+  if (selection.kind === 'player') {
+    const body = remotes.get(selection.id);
+    if (!body) {
+      showSelection(null);
+      return;
+    }
+    selection.x = body.group.position.x;
+    selection.y = body.group.position.y + 1;
+    selection.z = body.group.position.z;
+  } else if (selection.kind === 'bird' || selection.kind === 'beast') {
+    const mesh = selection.kind === 'bird' ? world.creatures.birds : world.creatures.beasts;
+    const index = Number(selection.id.slice(selection.kind.length + 1));
+    if (Number.isFinite(index) && index >= 0 && index < mesh.count) {
+      const p = instancePoint(mesh, index);
+      selection.x = p.x;
+      selection.y = p.y;
+      selection.z = p.z;
+    }
+  }
+  selectionRing.position.set(selection.x, terrainHeight(selection.x, selection.z) + 0.07, selection.z);
+  selectionRing.rotation.z += 0.004;
+}
+
+function useClicked(sel: Selection): boolean {
+  if (Math.hypot(player.x - sel.x, player.z - sel.z) > CLICK_USE) return false;
+  if (sel.kind === 'chest') {
+    const chest = world.chests.find((c) => c.id === sel.id);
+    if (!chest) return false;
+    openChest(chest);
+    return true;
+  }
+  if (sel.kind === 'prop') {
+    const prop = world.props.find((item) => item.id === sel.id);
+    if (!prop) return false;
+    useProp(prop);
+    return true;
+  }
+  return false;
+}
+
+function swing(): void {
+  if (!visual) return;
+  if (selection) player.yaw = Math.atan2(selection.x - player.x, selection.z - player.z);
+  visual.attack();
+  snapAttack = true;
+  audio.unlock();
+  emitSfx(`attack_${selected}` as SfxId, player.x, player.y + 1.1, player.z);
+}
+
 function nearestUse(): { name: string; use: () => void } | null {
   let best: { name: string; d: number; use: () => void } | null = null;
   const consider = (x: number, z: number, name: string, use: () => void) => {
@@ -470,21 +637,32 @@ function updatePrompt(): void {
 
 function updatePlayer(dt: number): void {
   const lookDelta = input.consumeLook();
-  camYaw -= lookDelta.x * 0.0022;
+  const zoom = input.consumeZoom();
+  if (zoom) camDistGoal = THREE.MathUtils.clamp(camDistGoal + zoom * 0.01, 2.5, 16);
+  camDist += (camDistGoal - camDist) * (1 - Math.exp(-8 * dt));
+  if (lookDelta.steer) {
+    player.yaw -= lookDelta.x * 0.0022;
+    camYaw -= lookDelta.x * 0.0022;
+  } else {
+    camYaw -= lookDelta.x * 0.0022;
+  }
   pitch = THREE.MathUtils.clamp(pitch + lookDelta.y * 0.002, -0.42, 1.02);
 
   const axis = input.axis();
+  const faceX = Math.sin(player.yaw);
+  const faceZ = Math.cos(player.yaw);
   look.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   right.crossVectors(look, up).normalize();
-  move.set(0, 0, 0);
-  move.addScaledVector(look, axis.forward);
-  move.addScaledVector(right, axis.strafe);
+  const stickX = look.x * input.touchForward + right.x * input.touchStrafe;
+  const stickZ = look.z * input.touchForward + right.z * input.touchStrafe;
+  move.set(faceX * axis.forward + right.x * axis.strafe + stickX, 0, faceZ * axis.forward + right.z * axis.strafe + stickZ);
   const moving = move.lengthSq() > 1e-4;
   if (moving) move.normalize();
-  // W is a brisk run. Shift is the same clip, faster. A light stick still walks.
-  const stick = Math.hypot(axis.forward, axis.strafe);
+  const stickMag = Math.hypot(input.touchForward, input.touchStrafe);
+  if (stickMag > 0.2) player.yaw = dampAngle(player.yaw, Math.atan2(stickX, stickZ), 10, dt);
+  // W is a brisk run along facing. Shift is the same clip, faster. A light stick still walks.
   const sprint = moving && axis.run;
-  const gait: ClipName = !moving ? 'idle' : sprint || stick >= 0.48 ? 'run' : 'walk';
+  const gait: ClipName = !moving ? 'idle' : sprint || stickMag >= 0.48 || Math.hypot(axis.forward, axis.strafe) > 0.2 ? 'run' : 'walk';
   const gaitRate = gait === 'run' ? (sprint ? 1.58 : 1) : 1;
   const speed = gait === 'run' ? (sprint ? 12.4 : 7.5) : gait === 'walk' ? 3.5 : 0;
   const resolved = resolveCollision(player.x + move.x * speed * dt, player.z + move.z * speed * dt, 0.42);
@@ -513,9 +691,6 @@ function updatePlayer(dt: number): void {
   }
   const landed = !wasGrounded && player.grounded;
 
-  if (moving && !input.rmb) {
-    player.yaw = dampAngle(player.yaw, Math.atan2(move.x, move.z), 10, dt);
-  }
   playerGroup.position.set(player.x, player.y, player.z);
   playerGroup.rotation.y = player.yaw;
 
@@ -543,12 +718,7 @@ function updatePlayer(dt: number): void {
   sun.target.position.set(player.x, player.y + 1, player.z);
 
   if (visual) {
-    if (input.attackQueued) {
-      visual.attack();
-      snapAttack = true;
-      audio.unlock();
-      emitSfx(`attack_${selected}` as SfxId, player.x, player.y + 1.1, player.z);
-    }
+    if (input.attackQueued) swing();
     input.attackQueued = false;
     visual.updateLocal(dt, gait, gaitRate);
     footfalls(gait);
@@ -562,6 +732,7 @@ function updatePlayer(dt: number): void {
   }
   const campDist = Math.hypot(player.x - CAMP.x, player.z - CAMP.z);
   audio.setCamp(1 - smoothstep(CAMP.radius * 0.35, CAMP.radius, campDist));
+  refreshSelection();
   updatePrompt();
   if (toastTimer > 0) {
     toastTimer -= dt;
@@ -821,7 +992,6 @@ function beginPlay(): void {
   updateRoomLabel();
   audio.unlock();
   document.body.classList.remove('menu-open');
-  input.requestLock();
 }
 
 function setupPreviews(loaded: Record<CharId, RigTemplate>): void {
@@ -867,6 +1037,16 @@ const debug = {
   projectPlayer: () => project(player.x, player.y + 1, player.z),
   get camYaw() { return camYaw; },
   setCamYaw: (yaw: number) => { camYaw = yaw; },
+  get facing() { return player.yaw; },
+  setFacing: (yaw: number) => { player.yaw = yaw; },
+  get camDist() { return camDist; },
+  get target() {
+    return selection ? { kind: selection.kind, id: selection.id, name: selection.name } : null;
+  },
+  pick: (x: number, y: number) => {
+    const found = rayPick(x, y);
+    return found ? { kind: found.kind, id: found.id, name: found.name, x: found.x, z: found.z } : null;
+  },
   setPitch: (value: number) => { pitch = THREE.MathUtils.clamp(value, -0.42, 1.02); },
   get pitch() { return pitch; },
   get anim() { return visual?.current ?? 'idle'; },
@@ -915,7 +1095,7 @@ const debug = {
   },
   poseSample: () => visual?.poseSample() ?? [],
   setShotOffset: (offset: number) => { shotOffset = offset; },
-  setCamDist: (dist: number) => { camDist = dist; },
+  setCamDist: (dist: number) => { camDist = dist; camDistGoal = dist; },
   switchCharacter: (id: CharId) => {
     selectCharacter(id);
     spawnVisual();
@@ -956,6 +1136,17 @@ const debug = {
   clips: (id: CharId) => rigs?.[id].clips.map((c) => c.name) ?? [],
 };
 (window as unknown as { __DRYREACH__: typeof debug }).__DRYREACH__ = debug;
+
+input.onSelect = (x, y) => {
+  if (menuOpen) return;
+  showSelection(rayPick(x, y));
+};
+input.onAct = (x, y) => {
+  if (menuOpen || !visual) return;
+  const hit = rayPick(x, y);
+  if (hit && useClicked(hit)) return;
+  swing();
+};
 
 document.querySelectorAll<HTMLButtonElement>('.card').forEach((card) => {
   card.addEventListener('click', () => {
@@ -1026,7 +1217,8 @@ document.getElementById('btn-mute')?.addEventListener('click', () => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started && !menuOpen) {
     e.preventDefault();
-    openMenu();
+    if (selection) showSelection(null);
+    else openMenu();
     return;
   }
   if (e.target instanceof HTMLInputElement) return;
@@ -1038,13 +1230,6 @@ window.addEventListener('keydown', (e) => {
     audio.toggleMute();
     syncMute();
   }
-});
-document.addEventListener('pointerlockchange', () => {
-  if (input.coarse) return;
-  if (!document.pointerLockElement && started && !menuOpen) openMenu();
-});
-canvas.addEventListener('click', () => {
-  if (!menuOpen) input.requestLock();
 });
 canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 window.addEventListener('gesturestart', (e: Event) => e.preventDefault());

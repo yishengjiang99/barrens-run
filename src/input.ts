@@ -2,6 +2,7 @@
 
 export class Input {
   readonly keys = new Set<string>();
+  lmb = false;
   rmb = false;
   touchForward = 0;
   touchStrafe = 0;
@@ -14,14 +15,22 @@ export class Input {
   attackQueued = false;
   jumpQueued = false;
   interactQueued = false;
+  /** Left tap, under the drag threshold. Screen position for the ray. */
+  selectQueued: { x: number; y: number } | null = null;
+  /** Right tap, under the drag threshold. */
+  actQueued: { x: number; y: number } | null = null;
+  onSelect: (x: number, y: number) => void = () => {};
+  onAct: (x: number, y: number) => void = () => {};
 
   private stickId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
   private lookId: number | null = null;
   private lookLast = { x: 0, y: 0 };
   private lastClient = { x: 0, y: 0, valid: false };
+  private zoomAcc = 0;
+  private press = new Map<number, { x: number; y: number; dragged: boolean; suppress: boolean }>();
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       this.keys.add(e.code);
@@ -34,57 +43,82 @@ export class Input {
     });
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.lmb = false;
       this.rmb = false;
       this.touchForward = 0;
       this.touchStrafe = 0;
       this.stickSprint = false;
       this.stickId = null;
       this.lookId = null;
-    });
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 2) this.rmb = false;
+      this.press.clear();
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    window.addEventListener('mousemove', (e) => {
-      const locked = document.pointerLockElement === canvas;
-      let dx = e.movementX;
-      let dy = e.movementY;
-      if (!locked && (e.buttons & 2) !== 0 && this.lastClient.valid) {
-        if (Math.abs(dx) + Math.abs(dy) < 0.5) {
-          dx = e.clientX - this.lastClient.x;
-          dy = e.clientY - this.lastClient.y;
-        }
-      }
-      this.lastClient = { x: e.clientX, y: e.clientY, valid: true };
-      if (locked || (e.buttons & 2) !== 0) {
-        this.lookDx += dx;
-        this.lookDy += dy;
-      }
-    });
     window.addEventListener('mousedown', (e) => {
-      if (e.button === 2) {
-        this.rmb = true;
-        this.lastClient = { x: e.clientX, y: e.clientY, valid: true };
-        return;
-      }
-      if (e.button === 0 && (e.target === canvas || document.pointerLockElement === canvas)) {
-        this.attackQueued = true;
-      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('#menu, #touch, button, input, a, label')) return;
+      this.onMouseDown(e);
     });
+    window.addEventListener('mousemove', (e) => this.onMouseMove(e));
+    window.addEventListener('mouseup', (e) => this.onMouseUp(e));
+    canvas.addEventListener('wheel', (e) => {
+      if (this.coarse) return;
+      e.preventDefault();
+      this.zoomAcc += e.deltaY;
+    }, { passive: false });
     this.bindTouch();
   }
 
-  requestLock(): void {
-    if (this.coarse) return;
-    const lock = this.canvas.requestPointerLock?.bind(this.canvas);
-    if (!lock) return;
-    try {
-      const pending = lock();
-      if (pending && typeof (pending as Promise<void>).catch === 'function') {
-        void (pending as Promise<void>).catch(() => { /* phones have no pointer lock */ });
-      }
-    } catch {
-      /* phones have no pointer lock */
+  /** Desktop no longer captures the cursor. Touch never could. */
+  requestLock(): void {}
+
+  private onMouseDown(e: MouseEvent): void {
+    if (this.coarse || (e.button !== 0 && e.button !== 2)) return;
+    if (e.button === 0) this.lmb = true;
+    if (e.button === 2) this.rmb = true;
+    const otherDown = e.button === 0 ? this.press.has(2) : this.press.has(0);
+    if (otherDown) {
+      const other = this.press.get(e.button === 0 ? 2 : 0);
+      if (other) other.suppress = true;
+    }
+    this.press.set(e.button, {
+      x: e.clientX,
+      y: e.clientY,
+      dragged: otherDown,
+      suppress: otherDown,
+    });
+    this.lastClient = { x: e.clientX, y: e.clientY, valid: true };
+  }
+
+  private onMouseMove(e: MouseEvent): void {
+    if (this.coarse || !this.lastClient.valid || (!this.lmb && !this.rmb)) return;
+    const dx = e.clientX - this.lastClient.x;
+    const dy = e.clientY - this.lastClient.y;
+    this.lastClient = { x: e.clientX, y: e.clientY, valid: true };
+    let dragging = false;
+    for (const press of this.press.values()) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) press.dragged = true;
+      if (press.dragged) dragging = true;
+    }
+    if (dragging) {
+      this.lookDx += dx;
+      this.lookDy += dy;
+    }
+  }
+
+  private onMouseUp(e: MouseEvent): void {
+    if (e.button !== 0 && e.button !== 2) return;
+    if (e.button === 0) this.lmb = false;
+    if (e.button === 2) this.rmb = false;
+    const press = this.press.get(e.button);
+    this.press.delete(e.button);
+    if (this.coarse || !press || press.dragged || press.suppress) return;
+    const at = { x: e.clientX, y: e.clientY };
+    if (e.button === 0) {
+      this.selectQueued = at;
+      this.onSelect(at.x, at.y);
+    } else {
+      this.actQueued = at;
+      this.onAct(at.x, at.y);
     }
   }
 
@@ -94,9 +128,9 @@ export class Input {
   }
 
   axis(): { forward: number; strafe: number; run: boolean } {
-    let forward = this.touchForward;
-    let strafe = this.touchStrafe;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) forward += 1;
+    let forward = 0;
+    let strafe = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp') || (this.lmb && this.rmb)) forward += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forward -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) strafe += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) strafe -= 1;
@@ -112,11 +146,17 @@ export class Input {
     };
   }
 
-  consumeLook(): { x: number; y: number } {
-    const d = { x: this.lookDx, y: this.lookDy };
+  consumeLook(): { x: number; y: number; steer: boolean } {
+    const d = { x: this.lookDx, y: this.lookDy, steer: this.rmb };
     this.lookDx = 0;
     this.lookDy = 0;
     return d;
+  }
+
+  consumeZoom(): number {
+    const z = this.zoomAcc;
+    this.zoomAcc = 0;
+    return z;
   }
 
   private bindTouch(): void {

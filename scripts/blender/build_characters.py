@@ -1101,74 +1101,22 @@ def build_plainswalker():
         dict(name="cloak", head=(0.0, 0.16, p["neck_z"] - 0.04), tail=(0.0, 0.38, p["hip_z"] - 0.35), parent="chest"),
     ]
     arm = build_armature(bones)
-    mat = make_material("plainswalker", {
-        "skin": (0.62, 0.46, 0.32),
+    palette = {
+        "skin": (0.66, 0.48, 0.34),
         "leather": (0.42, 0.24, 0.14),
-        "bone": (0.84, 0.76, 0.58),
+        "bone": (0.84, 0.74, 0.52),
         "cloth": (0.55, 0.32, 0.16),
         "wood": (0.40, 0.24, 0.12),
         "dark": (0.16, 0.10, 0.08),
-        "hide": (0.66, 0.42, 0.18),
-        "horn": (0.28, 0.16, 0.10),
-        "metal": (0.50, 0.42, 0.30),
-        "quill": (0.24, 0.14, 0.10),
-        "scale": (0.48, 0.36, 0.22),
-        "belly": (0.74, 0.60, 0.42),
-    })
+        "hide": (0.62, 0.38, 0.18),
+        "horn": (0.42, 0.28, 0.16),
+        "metal": (0.55, 0.48, 0.32),
+        "eye": (0.12, 0.08, 0.06),
+        "catch": (0.96, 0.94, 0.88),
+    }
+    mat = organic.make_paint_material("plainswalker")
     parts = []
-    add_humanoid_body(arm, p, mat, parts, "skin", "leather")
-    # Heavy shoulder caps.
-    for side, sx in (("L", 1.0), ("R", -1.0)):
-        parts.append(add_sphere(
-            f"pad_{side}",
-            (sx * p["shoulder_x"], 0.0, p["shoulder_z"]),
-            0.18,
-            f"shoulder.{side}",
-            "hide",
-            mat,
-            scale=(1.3, 0.8, 0.7),
-            u=7,
-            v=5,
-        ))
-        # Curved horn: spheres along an arc, rigid on the horn bone.
-        for i in range(5):
-            t = i / 4.0
-            ang = 0.2 + t * 1.15
-            x = sx * (0.08 + math.sin(ang) * 0.34)
-            z = p["head_z"] + 0.04 + t * 0.34
-            y = 0.02 + t * 0.05
-            rad = 0.055 * (1.0 - t * 0.62)
-            parts.append(add_sphere(f"horn_{side}_{i}", (x, y, z), rad, f"horn.{side}", "horn", mat, u=6, v=4))
-    # Hide cloak, a bent sheet weighted to the cloak bone.
-    bm = bmesh.new()
-    xs, zs = 6, 8
-    verts = []
-    top = p["neck_z"] - 0.02
-    for j in range(zs):
-        v = j / (zs - 1)
-        for i in range(xs):
-            u = i / (xs - 1)
-            x = (u - 0.5) * (0.85 + v * 0.45)
-            y = 0.18 + v * 0.28
-            z = top - v * 1.25
-            y += (z - top) ** 2 * 0.02
-            verts.append(bm.verts.new((x, y, z)))
-    for j in range(zs - 1):
-        for i in range(xs - 1):
-            a = verts[j * xs + i]
-            b = verts[j * xs + i + 1]
-            c = verts[(j + 1) * xs + i + 1]
-            d = verts[(j + 1) * xs + i]
-            bm.faces.new((a, b, c, d))
-    parts.append(new_object("cloak", bm, "cloak", "hide", mat))
-    parts.append(add_box(
-        "hide_skirt",
-        (0, 0.02, p["hip_z"] - 0.02),
-        (0.55, 0.32, 0.28),
-        "hips",
-        "hide",
-        mat,
-    ))
+    organic.add_highland(arm, p, mat, parts)
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("cloak", "cloak", "tail"), ("horn.L", "horn.L", "tail"), ("horn.R", "horn.R", "tail")))
     add_humanoid_side(rig)
@@ -1209,6 +1157,7 @@ def build_plainswalker():
         ["foot.L", "foot.R"],
         poses,
         {"idle": 48, "walk": 36, "run": 22, "attack": 20, "hit": 14},
+        surface={"palette": palette, "style": "horned", "name": "plainswalker"},
     )
 
 

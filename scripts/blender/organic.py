@@ -757,6 +757,112 @@ def add_leaf(name, origin, direction, length, width, bone, cell, mat, parts):
     return obj
 
 
+def add_horn(name, sx, origin, bone, mat, parts):
+    pts = []
+    rads = []
+    for i in range(8):
+        t = i / 7.0
+        ang = 0.3 + t * 1.25
+        pts.append(Vector((
+            origin.x + sx * (0.04 + math.sin(ang) * 0.55),
+            origin.y + t * 0.1,
+            origin.z + t * 0.46 + math.cos(ang) * 0.04,
+        )))
+        radius = 0.07 * (1.0 - t * 0.62)
+        if i % 2 == 0:
+            radius *= 1.18
+        rads.append((radius, radius * 0.78))
+    add_loft(name, pts, rads, bone, "horn", mat, parts, segs=8, slot=(1, 2))
+
+
+def add_cloak(p, mat, parts):
+    bm = bmesh.new()
+    cols, rows = 10, 12
+    top = p["neck_z"] - 0.02
+    grid = []
+    for j in range(rows):
+        v = j / (rows - 1)
+        row = []
+        for i in range(cols):
+            u = i / (cols - 1)
+            x = (u - 0.5) * (0.95 + v * 0.55)
+            x += math.sin(u * math.pi * 3.0) * 0.025 * (0.4 + v)
+            y = 0.16 + v * 0.42 + math.sin(u * math.pi) * 0.04
+            z = top - v * 1.35
+            row.append(bm.verts.new((x, y, z)))
+        grid.append(row)
+    for j in range(rows - 1):
+        for i in range(cols - 1):
+            bm.faces.new((grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]))
+    extruded = bmesh.ops.extrude_face_region(bm, geom=list(bm.faces))
+    verts = [e for e in extruded["geom"] if isinstance(e, bmesh.types.BMVert)]
+    bmesh.ops.translate(bm, verts=verts, vec=Vector((0, 0.02, 0)))
+    obj = commit("cloak", bm, "cloak", "hide", mat, (2, 2))
+    parts.append(obj)
+
+
+def add_highland(arm, p, mat, parts):
+    add_humanoid(arm, p, mat, parts, "horned")
+    add_horn("horn_L", 1.0, Vector((0.08, -0.02, p["head_top"] - 0.16)), "horn.L", mat, parts)
+    add_horn("horn_R", -1.0, Vector((-0.08, -0.02, p["head_top"] - 0.16)), "horn.R", mat, parts)
+    for side, sx in (("L", 1.0), ("R", -1.0)):
+        center = bone_ends(arm, f"shoulder.{side}")[1]
+        add_sphere(
+            f"mantle_{side}",
+            center + Vector((sx * 0.04, 0.04, 0.04)),
+            p["arm_r"] * 2.4,
+            f"shoulder.{side}",
+            "hide",
+            mat,
+            parts,
+            scale=(1.5, 0.9, 0.85),
+            u=10,
+            v=8,
+        )
+        for i in range(4):
+            t = i / 3.0
+            add_loft(
+                f"fur_{side}_{i}",
+                [center + Vector((sx * 0.02, 0.06, 0.02)), center + Vector((sx * (0.12 + t * 0.08), 0.14, 0.08 + t * 0.04))],
+                [(0.04, 0.03), (0.012, 0.01)],
+                f"shoulder.{side}",
+                "hide",
+                mat,
+                parts,
+                segs=5,
+            )
+        add_cuff(arm, f"lower_arm.{side}", 0.42, 0.88, p["arm_r"] * 1.25, "leather", mat, parts, f"bracer_{side}")
+        a, b = bone_ends(arm, f"lower_arm.{side}")
+        for s in range(3):
+            stud = a.lerp(b, 0.5 + s * 0.12)
+            add_sphere(f"stud_{side}_{s}", stud + Vector((sx * 0.04, -0.03, 0)), 0.018, f"lower_arm.{side}", "metal", mat, parts, u=5, v=4)
+    add_loft(
+        "belt",
+        ring_points(p["hip_x"] * 1.85, p["torso_r"] * 1.05, p["hip_z"] + 0.02, 16),
+        [(0.028, 0.02)] * 16,
+        "hips",
+        "leather",
+        mat,
+        parts,
+        segs=6,
+        closed=True,
+        cap=False,
+    )
+    add_sphere(
+        "totem",
+        Vector((0, -p["torso_r"] - 0.02, p["hip_z"] + 0.02)),
+        0.07,
+        "hips",
+        "bone",
+        mat,
+        parts,
+        scale=(1.1, 0.45, 1.35),
+        u=8,
+        v=6,
+    )
+    add_cloak(p, mat, parts)
+
+
 def join_tagged(parts):
     parts = [p for p in parts if p is not None]
     if not parts:

@@ -215,6 +215,40 @@ h1 {
   font-size: 15px;
   white-space: nowrap;
 }
+#region {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+  text-shadow: 0 2px 18px rgba(20, 6, 4, 0.85);
+}
+#region-kicker {
+  margin: 0 0 4px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  font-size: 13px;
+  color: var(--ochre);
+}
+#region-name {
+  margin: 0;
+  font-family: Georgia, "Palatino Linotype", Palatino, serif;
+  font-weight: 500;
+  font-style: italic;
+  font-size: clamp(28px, 4vw, 44px);
+  letter-spacing: 0.04em;
+  color: var(--bone);
+  white-space: nowrap;
+}
+#region.show { animation: region-in 3.6s ease forwards; }
+@keyframes region-in {
+  0% { opacity: 0; transform: translateX(-50%) translateY(10px); }
+  14% { opacity: 1; transform: translateX(-50%) translateY(0); }
+  68% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(-50%) translateY(-6px); }
+}
+
 #room-label {
   position: absolute;
   top: calc(16px + env(safe-area-inset-top, 0px));

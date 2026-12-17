@@ -1,5 +1,7 @@
 /** Deterministic Dryreach ground: same height and props for every client. */
 
+import { OASIS_BRIDGE, OVERLOOK_PLATEAU, OVERLOOK_RAMP } from './zones';
+
 export const WORLD_HALF = 200;
 
 export const CAMP = { x: -146, z: 16, radius: 26 };
@@ -129,7 +131,8 @@ export function mesaProximity(x: number, z: number): number {
   return k;
 }
 
-export function terrainHeight(x: number, z: number): number {
+/** Ground before the overlook ramp, the plateau, the bridge, and the stepping stones. */
+export function baseTerrain(x: number, z: number): number {
   let h = (fbm(x * 0.011, z * 0.011) - 0.48) * 3.1;
   h += (fbm(x * 0.047 + 2.2, z * 0.047) - 0.5) * 0.5;
 
@@ -152,6 +155,80 @@ export function terrainHeight(x: number, z: number): number {
       const k = 1 - smoothstep(0, 14, od);
       h += k * k * 3.6;
     }
+  }
+  return h;
+}
+
+let cachedCap = 0;
+
+/** Top of the north mesa, matching the red-rock mesh. */
+export function overlookCapY(): number {
+  if (cachedCap) return cachedCap;
+  const m = MESAS[1];
+  let min = Infinity;
+  for (const x of [m.minX, (m.minX + m.maxX) / 2, m.maxX]) {
+    for (const z of [m.minZ, m.maxZ]) min = Math.min(min, baseTerrain(x, z));
+  }
+  cachedCap = min - 1.2 + m.h;
+  return cachedCap;
+}
+
+function rampSample(x: number, z: number): { t: number; dist: number } {
+  const marks = [0, 0.34, 0.68, 1];
+  let bestD = Infinity;
+  let bestT = 0;
+  for (let i = 0; i < OVERLOOK_RAMP.length - 1; i++) {
+    const a = OVERLOOK_RAMP[i];
+    const b = OVERLOOK_RAMP[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len2 = dx * dx + dz * dz || 1;
+    const u = clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0, 1);
+    const px = a.x + dx * u;
+    const pz = a.z + dz * u;
+    const dist = Math.hypot(x - px, z - pz);
+    if (dist < bestD) {
+      bestD = dist;
+      bestT = marks[i] + (marks[i + 1] - marks[i]) * u;
+    }
+  }
+  return { t: bestT, dist: bestD };
+}
+
+const STEPPING_STONES: { x: number; z: number; r: number }[] = [
+  { x: 2, z: 127, r: 0.75 },
+  { x: 7, z: 130, r: 0.7 },
+  { x: 12, z: 127, r: 0.75 },
+  { x: 17, z: 130, r: 0.65 },
+];
+
+export function terrainHeight(x: number, z: number): number {
+  const base = baseTerrain(x, z);
+  let h = base;
+  const cap = overlookCapY() + 0.08;
+  const p = OVERLOOK_PLATEAU;
+  if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) {
+    h = Math.max(h, cap);
+  } else {
+    const ramp = rampSample(x, z);
+    const edge = smoothstep(10.5, 3.4, ramp.dist);
+    h = Math.max(h, base + (cap - base) * ramp.t * edge);
+  }
+  const deckSpan = OASIS_BRIDGE.x1 - OASIS_BRIDGE.x0;
+  const along = (x - OASIS_BRIDGE.x0) / deckSpan;
+  const across = Math.abs(z - OASIS_BRIDGE.z);
+  if (along >= -0.04 && along <= 1.04 && across <= OASIS_BRIDGE.halfWidth + 0.6) {
+    const bank = Math.max(baseTerrain(OASIS_BRIDGE.x0, OASIS_BRIDGE.z), baseTerrain(OASIS_BRIDGE.x1, OASIS_BRIDGE.z)) + 0.55;
+    const fade = smoothstep(OASIS_BRIDGE.halfWidth + 0.7, OASIS_BRIDGE.halfWidth * 0.45, across)
+      * smoothstep(-0.06, 0.12, along)
+      * smoothstep(1.06, 0.88, along);
+    h = Math.max(h, base + (bank - base) * fade);
+  }
+  for (const stone of STEPPING_STONES) {
+    const dist = Math.hypot(x - stone.x, z - stone.z);
+    if (dist >= stone.r) continue;
+    const lip = baseTerrain(stone.x, stone.z) + 0.7;
+    h = Math.max(h, base + (lip - base) * (1 - dist / stone.r));
   }
   return h;
 }
@@ -245,6 +322,10 @@ const RESERVED: { x: number; z: number; r: number }[] = [
   { x: 18, z: 148, r: 4 },
   { x: 48, z: 10, r: 5 },
   { x: -150, z: 6, r: 4 },
+  { x: 78, z: -138, r: 16 },
+  { x: 112, z: -56, r: 16 },
+  { x: 122, z: 96, r: 14 },
+  { x: 9, z: 136, r: 8 },
 ];
 
 function reserved(x: number, z: number, extra = 0): boolean {

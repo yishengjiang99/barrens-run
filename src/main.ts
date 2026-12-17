@@ -545,6 +545,7 @@ function updatePlayer(dt: number): void {
   if (visual) {
     if (input.attackQueued) {
       visual.attack();
+      snapAttack = true;
       audio.unlock();
       emitSfx(`attack_${selected}` as SfxId, player.x, player.y + 1.1, player.z);
     }
@@ -571,10 +572,14 @@ function updatePlayer(dt: number): void {
   world.dust.position.set(0, 0, 0);
 }
 
+/** A swing that finishes before the next 15 Hz snapshot still has to be seen. */
+let snapAttack = false;
+
 function sendSnapshot(): void {
   if (!visual || net.role === 'solo') return;
-  const attacking = visual.attacking;
-  const anim: ClipName = attacking ? visual.current : visual.locomotion;
+  const attacking = visual.attacking || snapAttack;
+  snapAttack = false;
+  const anim: ClipName = attacking ? 'attack' : visual.locomotion;
   const action = visual.actions[anim] ?? visual.actions.idle;
   const snap: Snapshot = {
     id: net.myId,

@@ -56,11 +56,45 @@ function check(cond, message) {
 try {
   await waitServer();
   await mkdir(ART, { recursive: true });
+  const sfxNames = [
+    'footstep_1.mp3', 'footstep_2.mp3', 'footstep_3.mp3', 'jump.mp3', 'land.mp3',
+    'attack_outrunner.mp3', 'attack_plainswalker.mp3', 'attack_bristle.mp3', 'attack_strider.mp3',
+    'interact_drum.mp3', 'interact_chest.mp3', 'interact_water.mp3', 'interact_banner.mp3',
+    'bird_call_1.mp3', 'bird_call_2.mp3',
+  ];
+  for (const name of sfxNames) {
+    const res = await fetch(`${BASE}sfx/${name}`);
+    check(res.status === 200, `${name} HTTP ${res.status}`);
+  }
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   const errors = [];
   track(page, errors);
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await waitReady(page);
+  const spatial = await page.evaluate(() => {
+    const fn = window.__DRYREACH__.computeSpatialParams;
+    const listener = { x: 0, y: 0, z: 0 };
+    const cameraRight = { x: 1, y: 0, z: 0 };
+    const left = fn(listener, cameraRight, { x: -8, y: 0, z: 0 });
+    const right = fn(listener, cameraRight, { x: 8, y: 1, z: 0 });
+    const gains = [0, 1, 3, 10, 30, 45, 60, 62, 65, 90].map((d) => fn(listener, cameraRight, { x: 0, y: 0, z: d }).gain);
+    return { left, right, gains };
+  });
+  console.log('spatial left', spatial.left, 'right', spatial.right, 'gains', spatial.gains);
+  check(spatial.left.pan < 0 && spatial.left.leftDelaySec === 0 && spatial.left.rightDelaySec > 0, 'left source delays the right ear only');
+  check(spatial.right.pan > 0 && spatial.right.rightDelaySec === 0 && spatial.right.leftDelaySec > 0, 'right source delays the left ear only');
+  let gainFalls = spatial.gains[0] === 1 && spatial.gains[spatial.gains.length - 1] === 0;
+  for (let i = 1; i < spatial.gains.length; i++) {
+    if (spatial.gains[i] > spatial.gains[i - 1] + 1e-9) gainFalls = false;
+  }
+  check(gainFalls, `distance gain falls to silence (${spatial.gains.map((g) => g.toFixed(3)).join(', ')})`);
+  await page.click('#enter');
+  await page.waitForFunction(() => window.__DRYREACH__.mode === 'play');
+  await page.waitForFunction(() => window.__DRYREACH__.audio().loaded.length === 15, null, { timeout: 15000 });
+  const loaded = await page.evaluate(() => window.__DRYREACH__.audio().loaded);
+  check(loaded.length === 15, `decoded all 15 sfx buffers (${loaded.length})`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__DRYREACH__.mode === 'menu');
   check(errors.length === 0, `menu has zero errors (${errors.length})`);
   if (errors.length) console.log(errors.slice(0, 8).join('\n'));
 
@@ -87,9 +121,13 @@ try {
   for (const id of ['outrunner', 'plainswalker', 'bristle', 'strider']) {
     for (const clip of ['walk', 'run', 'attack']) {
       await page.evaluate(({ id, clip }) => window.__DRYREACH__.previewPlay(id, clip), { id, clip });
-      await page.waitForTimeout(220);
-      const row = await page.evaluate((id) => window.__DRYREACH__.preview().find((p) => p.id === id), id);
-      check(row.clip === clip && row.time > 0.01, `${id} plays ${clip} (clip=${row.clip} t=${row.time?.toFixed?.(3)})`);
+      let row = null;
+      for (let i = 0; i < 20; i++) {
+        row = await page.evaluate((id) => window.__DRYREACH__.preview().find((p) => p.id === id), id);
+        if (row && row.clip === clip && row.time > 0.02) break;
+        await page.waitForTimeout(50);
+      }
+      check(row && row.clip === clip && row.time > 0.02, `${id} plays ${clip} (clip=${row?.clip} t=${row?.time?.toFixed?.(3)})`);
     }
   }
 
@@ -278,6 +316,17 @@ try {
       await b.waitForTimeout(150);
     }
     check(swung, 'remote page sees the swing');
+    let exchanged = false;
+    for (let i = 0; i < 15; i++) {
+      const log = await b.evaluate(() => window.__DRYREACH__.sfxReceived());
+      if (log.some((event) => event.type === 'sfx' && typeof event.sfxId === 'string' && event.seq > 0)) {
+        exchanged = true;
+        console.log('sfx exchange', log.slice(-3));
+        break;
+      }
+      await b.waitForTimeout(200);
+    }
+    check(exchanged, 'two peers exchange sfx events');
 
     const beforeReload = bErr.length;
     await a.reload({ waitUntil: 'domcontentloaded' });

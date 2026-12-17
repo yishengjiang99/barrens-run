@@ -7,9 +7,10 @@ import {
   loadRigs,
   type RigTemplate,
 } from './actors';
-import { SavannaAudio } from './audio';
+import { SavannaAudio, type SfxId } from './audio';
 import { Input } from './input';
-import { RoomClient, type Snapshot } from './net';
+import { RoomClient, type SfxEvent, type Snapshot } from './net';
+import { computeSpatialParams } from './spatial';
 import { CAMP, HOLE, MESAS, SPAWN, resolveCollision, smoothstep, terrainHeight } from './terrain';
 import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
 
@@ -135,6 +136,28 @@ net.onSnap = (snap) => {
 };
 net.onLeave = (id) => removeRemote(id);
 net.onRole = () => updateRoomLabel();
+const sfxReceived: SfxEvent[] = [];
+let sfxSeq = 1;
+net.onSfx = (event) => {
+  const key = `${event.from}:${event.seq}`;
+  if (sfxReceived.some((item) => `${item.from}:${item.seq}` === key)) return;
+  sfxReceived.push(event);
+  if (sfxReceived.length > 32) sfxReceived.shift();
+  audio.playSpatial(event.sfxId as SfxId, { x: event.x, y: event.y, z: event.z });
+};
+
+function emitSfx(sfxId: SfxId, x: number, y: number, z: number): void {
+  audio.playSpatial(sfxId, { x, y, z });
+  net.sendSfx({
+    type: 'sfx',
+    sfxId,
+    x,
+    y,
+    z,
+    characterId: selected,
+    seq: sfxSeq++,
+  });
+}
 
 function readHash(): string | null {
   const match = location.hash.match(/room=([A-Za-z0-9]{4})/i);
@@ -270,17 +293,32 @@ function footfalls(gait: ClipName): void {
   if (stepGait !== gait) {
     stepGait = gait;
     stepPhase = frac;
-    if (frac < 0.2) audio.footstep(gait === 'run');
+    if (frac < 0.2) stepSfx(gait === 'run');
     return;
   }
   const prev = stepPhase;
   // Contacts sit on the footfalls of the in-place cycle.
   for (const mark of [0.05, 0.55]) {
     const wrapped = frac < prev - 0.2;
-    if (!wrapped && prev < mark && frac >= mark) audio.footstep(gait === 'run');
-    if (wrapped && (prev < mark || frac >= mark)) audio.footstep(gait === 'run');
+    if (!wrapped && prev < mark && frac >= mark) stepSfx(gait === 'run');
+    if (wrapped && (prev < mark || frac >= mark)) stepSfx(gait === 'run');
   }
   stepPhase = frac;
+}
+
+function stepSfx(run: boolean): void {
+  const n = (audio.footsteps + 1) % 3;
+  const id: SfxId = n === 1 ? 'footstep_1' : n === 2 ? 'footstep_2' : 'footstep_3';
+  audio.footstep(run, { x: player.x, y: player.y, z: player.z });
+  net.sendSfx({
+    type: 'sfx',
+    sfxId: id,
+    x: player.x,
+    y: player.y,
+    z: player.z,
+    characterId: selected,
+    seq: sfxSeq++,
+  });
 }
 
 function nearestUse(): { name: string; use: () => void } | null {
@@ -301,7 +339,7 @@ function nearestUse(): { name: string; use: () => void } | null {
 function openChest(chest: ChestState): void {
   if (!chest.open) {
     chest.open = true;
-    audio.chest();
+    emitSfx('interact_chest', chest.x, terrainHeight(chest.x, chest.z) + 0.4, chest.z);
     showToast(`${chest.name} creaks open. Inside: a coil of dried sinew.`);
   } else {
     showToast(`${chest.name} is already open.`);
@@ -311,13 +349,13 @@ function openChest(chest: ChestState): void {
 function useProp(prop: PropState): void {
   prop.pulse = 1;
   if (prop.kind === 'drum') {
-    audio.drumHit();
+    emitSfx('interact_drum', prop.x, terrainHeight(prop.x, prop.z) + 0.4, prop.z);
     showToast('The hide drum answers with a dry thud.');
   } else if (prop.kind === 'banner') {
-    audio.cloth();
+    emitSfx('interact_banner', prop.x, terrainHeight(prop.x, prop.z) + 1.4, prop.z);
     showToast('The camp banner snaps in the hot wind.');
   } else {
-    audio.slosh();
+    emitSfx('interact_water', prop.x, terrainHeight(prop.x, prop.z) + 0.4, prop.z);
     showToast('You drink. The water is warm and mineral.');
   }
 }
@@ -354,9 +392,12 @@ function updatePlayer(dt: number): void {
   player.z = resolved.z;
 
   const ground = terrainHeight(player.x, player.z);
+  const wasGrounded = player.grounded;
+  let jumped = false;
   if (input.jumpQueued && player.grounded) {
     player.vy = 5.4;
     player.grounded = false;
+    jumped = true;
   }
   input.jumpQueued = false;
   if (!player.grounded) {
@@ -370,6 +411,7 @@ function updatePlayer(dt: number): void {
   } else {
     player.y = ground;
   }
+  const landed = !wasGrounded && player.grounded;
 
   if (moving && !input.rmb) {
     player.yaw = dampAngle(player.yaw, Math.atan2(move.x, move.z), 10, dt);
@@ -389,6 +431,12 @@ function updatePlayer(dt: number): void {
   const follow = 1 - Math.exp(-10 * dt);
   camera.position.lerp(camDesired, follow);
   camera.lookAt(player.x, player.y + lookH, player.z);
+  audio.setListener(
+    { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+    { x: right.x, y: 0, z: right.z },
+  );
+  if (jumped) emitSfx('jump', player.x, player.y, player.z);
+  if (landed) emitSfx('land', player.x, player.y, player.z);
 
   sun.position.set(player.x - 58, player.y + 16, player.z + 12);
   sun.target.position.set(player.x, player.y + 1, player.z);
@@ -398,7 +446,7 @@ function updatePlayer(dt: number): void {
     if (input.attackQueued) {
       visual.attack();
       audio.unlock();
-      audio.attack();
+      emitSfx(`attack_${selected}` as SfxId, player.x, player.y + 1.1, player.z);
     }
     input.attackQueued = false;
     visual.updateLocal(dt, gait);
@@ -701,7 +749,10 @@ const debug = {
     sfxGain: audio.sfxGain,
     muted: audio.muted,
     footsteps: audio.footsteps,
+    loaded: audio.loadedIds.slice(),
   }),
+  computeSpatialParams,
+  sfxReceived: () => sfxReceived.map((event) => ({ ...event })),
   players: () => [
     { id: net.myId, name: displayName, x: player.x, z: player.z, anim: visual?.current ?? 'idle', remote: false },
     ...[...remotes.values()].map((body) => ({

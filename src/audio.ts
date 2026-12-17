@@ -1,4 +1,35 @@
-/** Original savanna music and effects, synthesized in the Web Audio API. */
+/** Savanna music (synthesized) and ElevenLabs effects with stereo delay. */
+
+import { computeSpatialParams, type SpatialParams, type Vec3 } from './spatial';
+import type { CharId } from './actors';
+
+export const SFX_IDS = [
+  'footstep_1',
+  'footstep_2',
+  'footstep_3',
+  'jump',
+  'land',
+  'attack_outrunner',
+  'attack_plainswalker',
+  'attack_bristle',
+  'attack_strider',
+  'interact_drum',
+  'interact_chest',
+  'interact_water',
+  'interact_banner',
+  'bird_call_1',
+  'bird_call_2',
+] as const;
+
+export type SfxId = (typeof SFX_IDS)[number];
+
+const BIRD_PATHS = [
+  { cx: 10, cz: -20, r: 28, y: 18, speed: 0.08, phase: 0 },
+  { cx: -20, cz: 30, r: 22, y: 16, speed: 0.11, phase: 1.2 },
+  { cx: 40, cz: 40, r: 18, y: 20, speed: 0.09, phase: 2.1 },
+  { cx: -60, cz: -10, r: 16, y: 15, speed: 0.13, phase: 0.4 },
+  { cx: 0, cz: 80, r: 26, y: 22, speed: 0.07, phase: 3 },
+];
 
 const EIGHTH = 0.375;
 const BARS = 40;
@@ -31,6 +62,12 @@ export class SavannaAudio {
   footsteps = 0;
   private musicLevel = 0.9;
   private birdAt = 0;
+  private birdIndex = 0;
+  private buffers = new Map<SfxId, AudioBuffer>();
+  private preloadStarted = false;
+  private listener: Vec3 = { x: 0, y: 1.6, z: 0 };
+  private hearRight: Vec3 = { x: 1, y: 0, z: 0 };
+  readonly loadedIds: SfxId[] = [];
 
   unlock(): void {
     if (!this.ctx) {
@@ -48,6 +85,7 @@ export class SavannaAudio {
       this.noise = this.makeNoise(2);
       this.startWind();
       this.birdAt = this.ctx.currentTime + 2;
+      void this.preload();
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     if (!this.started) {
@@ -98,113 +136,171 @@ export class SavannaAudio {
       this.nextEighth += EIGHTH;
     }
     if (t > this.birdAt) {
-      this.chirp(t + 0.02);
+      const path = BIRD_PATHS[this.birdIndex % BIRD_PATHS.length];
+      const angle = t * path.speed + path.phase;
+      const id: SfxId = this.birdIndex % 2 === 0 ? 'bird_call_1' : 'bird_call_2';
+      this.birdIndex++;
+      this.playSpatial(id, {
+        x: path.cx + Math.cos(angle) * path.r,
+        y: path.y,
+        z: path.cz + Math.sin(angle) * path.r * 0.75,
+      }, 0.7);
       this.birdAt = t + 8 + Math.random() * 4;
     }
   }
 
-  footstep(run: boolean): void {
+  setListener(position: Vec3, cameraRight: Vec3): void {
+    this.listener = position;
+    this.hearRight = cameraRight;
+  }
+
+  /** ElevenLabs clip if it decoded, otherwise a short synthesized burst through the same spatializer. */
+  playSpatial(id: SfxId, position: Vec3, volume = 1): void {
+    if (!this.ctx || !this.sfx) return;
+    const spatial = computeSpatialParams(this.listener, this.hearRight, position);
+    if (spatial.gain <= 0.0008) return;
+    const clip = this.buffers.get(id);
+    if (clip) {
+      this.playBuffer(clip, spatial, volume);
+      return;
+    }
+    this.playSynth(id, spatial, volume);
+  }
+
+  footstep(run: boolean, position: Vec3 = this.listener): void {
     if (!this.ctx || !this.sfx) return;
     this.footsteps++;
-    const time = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noise;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = (run ? 240 : 160) + Math.random() * 90;
-    bp.Q.value = 0.7;
-    const g = this.ctx.createGain();
-    const vel = run ? 0.28 : 0.18;
-    g.gain.setValueAtTime(vel, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.09);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.sfx);
-    src.start(time);
-    src.stop(time + 0.1);
+    const n = this.footsteps % 3;
+    const id: SfxId = n === 1 ? 'footstep_1' : n === 2 ? 'footstep_2' : 'footstep_3';
+    const spatial = computeSpatialParams(this.listener, this.hearRight, position);
+    const clip = this.buffers.get(id);
+    if (clip && spatial.gain > 0.0008) {
+      this.playBuffer(clip, spatial, run ? 0.72 : 0.58);
+      return;
+    }
+    if (spatial.gain <= 0.0008) return;
+    this.playSynth(id, spatial, run ? 0.7 : 0.55);
   }
 
-  attack(): void {
-    if (!this.ctx || !this.sfx) return;
-    const time = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noise;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 900;
-    bp.Q.value = 0.6;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.42, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.07);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.sfx);
-    src.start(time);
-    src.stop(time + 0.08);
+  attack(characterId: CharId = 'outrunner', position: Vec3 = this.listener): void {
+    const id = `attack_${characterId}` as SfxId;
+    this.playSpatial(id, position, 0.85);
   }
 
-  drumHit(): void {
-    if (!this.ctx) return;
-    this.drum(this.ctx.currentTime, 0.7, this.sfx);
+  jump(position: Vec3): void {
+    this.playSpatial('jump', position, 0.7);
   }
 
-  chest(): void {
-    if (!this.ctx || !this.sfx) return;
-    const time = this.ctx.currentTime;
-    const o = this.ctx.createOscillator();
-    o.type = 'triangle';
-    o.frequency.setValueAtTime(180, time);
-    o.frequency.exponentialRampToValueAtTime(70, time + 0.22);
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noise;
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 600;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.22, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.28);
-    o.connect(g);
-    src.connect(lp);
-    lp.connect(g);
-    g.connect(this.sfx);
-    o.start(time);
-    o.stop(time + 0.3);
-    src.start(time);
-    src.stop(time + 0.3);
+  land(position: Vec3): void {
+    this.playSpatial('land', position, 0.75);
   }
 
-  cloth(): void {
-    if (!this.ctx || !this.sfx) return;
-    const time = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noise;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 1400;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.16, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.25);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.sfx);
-    src.start(time);
-    src.stop(time + 0.26);
+  drumHit(position?: Vec3): void {
+    if (position) this.playSpatial('interact_drum', position, 0.9);
+    else if (this.ctx) this.drum(this.ctx.currentTime, 0.7, this.sfx);
   }
 
-  slosh(): void {
-    if (!this.ctx || !this.sfx) return;
-    const time = this.ctx.currentTime;
-    const o = this.ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(220, time);
-    o.frequency.exponentialRampToValueAtTime(90, time + 0.18);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.12, time);
-    g.gain.exponentialRampToValueAtTime(0.001, time + 0.2);
-    o.connect(g);
-    g.connect(this.sfx);
-    o.start(time);
-    o.stop(time + 0.22);
+  chest(position?: Vec3): void {
+    if (position) this.playSpatial('interact_chest', position, 0.8);
+    else this.playSynth('interact_chest', computeSpatialParams(this.listener, this.hearRight, this.listener), 0.6);
+  }
+
+  cloth(position?: Vec3): void {
+    if (position) this.playSpatial('interact_banner', position, 0.75);
+    else this.playSynth('interact_banner', computeSpatialParams(this.listener, this.hearRight, this.listener), 0.5);
+  }
+
+  slosh(position?: Vec3): void {
+    if (position) this.playSpatial('interact_water', position, 0.75);
+    else this.playSynth('interact_water', computeSpatialParams(this.listener, this.hearRight, this.listener), 0.5);
+  }
+
+  private async preload(): Promise<void> {
+    if (!this.ctx || this.preloadStarted) return;
+    this.preloadStarted = true;
+    const base = import.meta.env.BASE_URL;
+    await Promise.all(SFX_IDS.map(async (id) => {
+      try {
+        const res = await fetch(`${base}sfx/${id}.mp3`);
+        if (!res.ok) return;
+        const bytes = await res.arrayBuffer();
+        const decoded = await this.ctx!.decodeAudioData(bytes.slice(0));
+        this.buffers.set(id, decoded);
+        this.loadedIds.push(id);
+      } catch {
+        // Keep the synthesized burst for this id.
+      }
+    }));
+  }
+
+  private playBuffer(buffer: AudioBuffer, spatial: SpatialParams, volume: number): void {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.spatialFilter(spatial, volume);
+    src.connect(filter);
+    src.start();
+    src.stop(ctx.currentTime + buffer.duration + 0.05);
+  }
+
+  /** Source → air lowpass → per-ear delay → per-ear gain → stereo merger → sfx bus. */
+  private spatialFilter(spatial: SpatialParams, volume: number): BiquadFilterNode {
+    const ctx = this.ctx!;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = spatial.lowpassHz;
+    filter.Q.value = 0.7;
+    const leftDelay = ctx.createDelay(0.02);
+    const rightDelay = ctx.createDelay(0.02);
+    leftDelay.delayTime.value = spatial.leftDelaySec;
+    rightDelay.delayTime.value = spatial.rightDelaySec;
+    const leftGain = ctx.createGain();
+    const rightGain = ctx.createGain();
+    leftGain.gain.value = spatial.leftGain * volume;
+    rightGain.gain.value = spatial.rightGain * volume;
+    const merger = ctx.createChannelMerger(2);
+    filter.connect(leftDelay);
+    filter.connect(rightDelay);
+    leftDelay.connect(leftGain);
+    rightDelay.connect(rightGain);
+    leftGain.connect(merger, 0, 0);
+    rightGain.connect(merger, 0, 1);
+    merger.connect(this.sfx);
+    return filter;
+  }
+
+  private playSynth(id: SfxId, spatial: SpatialParams, volume: number): void {
+    if (!this.ctx || !this.sfx || spatial.gain <= 0.0008) return;
+    const ctx = this.ctx;
+    const time = ctx.currentTime;
+    const filter = this.spatialFilter(spatial, volume);
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noise;
+    const color = ctx.createBiquadFilter();
+    color.type = id.startsWith('bird') ? 'bandpass' : id.startsWith('attack') ? 'bandpass' : 'lowpass';
+    color.frequency.value = id.startsWith('bird') ? 1800 : id.startsWith('attack') ? 900 : id === 'interact_drum' ? 140 : 320;
+    const g = ctx.createGain();
+    const dur = id.startsWith('bird') ? 0.28 : id.startsWith('footstep') ? 0.09 : 0.22;
+    g.gain.setValueAtTime(id.startsWith('footstep') ? 0.35 : 0.45, time);
+    g.gain.exponentialRampToValueAtTime(0.001, time + dur);
+    noise.connect(color);
+    color.connect(g);
+    g.connect(filter);
+    noise.start(time);
+    noise.stop(time + dur + 0.02);
+    if (id.startsWith('bird') || id.startsWith('attack') || id === 'jump') {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(id.startsWith('bird') ? 1400 : 180, time);
+      o.frequency.exponentialRampToValueAtTime(id.startsWith('bird') ? 900 : 70, time + dur);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.2, time);
+      og.gain.exponentialRampToValueAtTime(0.001, time + dur);
+      o.connect(og);
+      og.connect(filter);
+      o.start(time);
+      o.stop(time + dur + 0.02);
+    }
   }
 
   private scheduleEighth(index: number, time: number): void {
@@ -331,27 +427,6 @@ export class SavannaAudio {
     o.stop(time + dur + 0.02);
     src.start(time);
     src.stop(time + dur);
-  }
-
-  private chirp(time: number): void {
-    if (!this.ctx || !this.sfx) return;
-    const base = 1200 + Math.random() * 700;
-    const notes = [base, base * 1.25, base * 0.92];
-    notes.forEach((freq, i) => {
-      const t0 = time + i * 0.11;
-      const o = this.ctx!.createOscillator();
-      o.type = 'sine';
-      o.frequency.setValueAtTime(freq, t0);
-      o.frequency.exponentialRampToValueAtTime(freq * 1.08, t0 + 0.09);
-      const g = this.ctx!.createGain();
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
-      o.connect(g);
-      g.connect(this.sfx);
-      o.start(t0);
-      o.stop(t0 + 0.16);
-    });
   }
 
   private startWind(): void {

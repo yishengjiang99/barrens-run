@@ -112,7 +112,37 @@ Late-afternoon sun, long shadows, drifting dust, a warm sky, and reddish-ochre f
 
 ## Music
 
-The score is synthesized in the Web Audio API (nothing is sampled from a recording): a ~90 second loop in 6/8 with a hand drum, a low plucked string, a breathy flute, and a soft shaker. Inside the west camp, a second layer a fifth higher fades in. The audio context starts on **Enter the grass**. Wind and a bird call sit on the effects bus, so muting music leaves footsteps, the attack slap, and the camp sounds.
+The score is synthesized in the Web Audio API (nothing is sampled from a recording): a ~90 second loop in 6/8 with a hand drum, a low plucked string, a breathy flute, and a soft shaker. Inside the west camp, a second layer a fifth higher fades in. The audio context starts on **Enter the grass**. The speaker button mutes this music only.
+
+## Sound effects
+
+`public/sfx/` holds 15 trimmed, loudnorm-normalized mono MP3s made with the ElevenLabs Sound Effects API:
+
+| File | Moment |
+| --- | --- |
+| `footstep_1.mp3`, `footstep_2.mp3`, `footstep_3.mp3` | Dry savanna steps |
+| `jump.mp3`, `land.mp3` | Hop and dusty landing |
+| `attack_outrunner.mp3` | Spear thrust, bone rattle |
+| `attack_plainswalker.mp3` | Horn and shoulder sweep |
+| `attack_bristle.mp3` | Club swing and thwack |
+| `attack_strider.mp3` | Mount screech and lunge |
+| `interact_drum.mp3` | Hide drum |
+| `interact_chest.mp3` | Chest latch and creak |
+| `interact_water.mp3` | Water sack |
+| `interact_banner.mp3` | Banner in the wind |
+| `bird_call_1.mp3`, `bird_call_2.mp3` | Hawks over the grass |
+
+They are fetched from `import.meta.env.BASE_URL + 'sfx/…'` and decoded with `AudioContext.decodeAudioData`. If a file fails to decode, that one cue falls back to a short synthesized burst. Wind stays synthesized. Bird calls use the same clips, placed on the circling hawk paths.
+
+Footsteps, jumps, landings, attacks, and `F` interactions are also sent on the mesh as `{ type: 'sfx', sfxId, x, y, z, characterId, seq }`. Each peer plays them at that world position. The listener is the local camera.
+
+`computeSpatialParams(listenerPos, cameraRight, sourcePos)` in `src/spatial.ts` returns the mix:
+
+- Distance gain is full inside 3 m, falls as inverse distance through 60 m, and is silent past 65 m.
+- A lowpass drops from about 18 kHz nearby to about 1.6 kHz at the far edge.
+- Horizontal pan is the source direction dotted with the camera's right axis. `MAX_ITD_SEC` is 0.8 ms. A source on the left delays the right ear only (`leftDelaySec === 0`, `rightDelaySec > 0`), so the left stream arrives first. A source on the right delays the left ear only. The far ear is also a little quieter (`1 - 0.35 * |pan|`).
+
+The graph is `AudioBufferSource` → distance lowpass → left and right `DelayNode` → ear `GainNode` → `ChannelMerger(2)` → the effects bus. That bus is not behind the music mute.
 
 ## Pages
 

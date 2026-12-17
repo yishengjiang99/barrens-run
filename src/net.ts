@@ -45,7 +45,20 @@ interface Bye {
   t: 'bye';
   id: string;
 }
-type Msg = Hello | Roster | SnapMsg | Bye;
+export interface SfxEvent {
+  type: 'sfx';
+  sfxId: string;
+  x: number;
+  y: number;
+  z: number;
+  characterId: CharId;
+  seq: number;
+  from: string;
+}
+interface SfxMsg extends SfxEvent {
+  t: 'sfx';
+}
+type Msg = Hello | Roster | SnapMsg | Bye | SfxMsg;
 
 export type NetRole = 'solo' | 'connecting' | 'host' | 'member';
 
@@ -85,6 +98,7 @@ export class RoomClient {
   onSnap: (snap: Snapshot) => void = () => {};
   onLeave: (id: string) => void = () => {};
   onRole: (role: NetRole) => void = () => {};
+  onSfx: (event: SfxEvent) => void = () => {};
 
   get linkCount(): number {
     let n = 0;
@@ -126,8 +140,26 @@ export class RoomClient {
   }
 
   sendSnap(snap: Snapshot): void {
+    this.broadcast({ t: 'snap', s: snap });
+  }
+
+  sendSfx(event: Omit<SfxEvent, 'from' | 'type'> & { type?: 'sfx' }): void {
+    const msg: SfxMsg = {
+      t: 'sfx',
+      type: 'sfx',
+      sfxId: event.sfxId,
+      x: event.x,
+      y: event.y,
+      z: event.z,
+      characterId: event.characterId,
+      seq: event.seq,
+      from: this.myId,
+    };
+    this.broadcast(msg);
+  }
+
+  private broadcast(msg: SnapMsg | SfxMsg): void {
     if (this.role === 'solo') return;
-    const msg: SnapMsg = { t: 'snap', s: snap };
     for (const conn of this.links.values()) {
       if (conn.open) {
         try { conn.send(msg); } catch { /* ignore a closed socket */ }
@@ -303,6 +335,9 @@ export class RoomClient {
       this.known.set(msg.s.id, { characterId: msg.s.characterId, name: msg.s.name });
       this.onHello(msg.s.id, msg.s.characterId, msg.s.name);
       this.onSnap(msg.s);
+    } else if (msg.t === 'sfx') {
+      if (msg.from === this.myId) return;
+      this.onSfx(msg);
     } else if (msg.t === 'bye') {
       this.gone.add(msg.id);
       this.known.delete(msg.id);

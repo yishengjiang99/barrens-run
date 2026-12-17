@@ -1,0 +1,193 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+
+export const CHAR_IDS = ['outrunner', 'plainswalker', 'bristle', 'strider'] as const;
+export type CharId = (typeof CHAR_IDS)[number];
+export type ClipName = 'idle' | 'walk' | 'run' | 'attack' | 'hit';
+export const CLIP_NAMES: ClipName[] = ['idle', 'walk', 'run', 'attack', 'hit'];
+
+export const CHAR_LABEL: Record<CharId, string> = {
+  outrunner: 'Outrunner',
+  plainswalker: 'Plainswalker',
+  bristle: 'Bristle',
+  strider: 'Strider',
+};
+
+export const CHAR_BLURB: Record<CharId, string> = {
+  outrunner: 'Tall reach, bone-laced leather, a spear slung across the back.',
+  plainswalker: 'Heavy shoulders, curved horns, and a hide cloak.',
+  bristle: 'Short and stocky, a quilled back, a club in hand.',
+  strider: 'A rider seated on a two-legged bird-lizard. The mount walks, runs, and strikes.',
+};
+
+export interface RigTemplate {
+  scene: THREE.Object3D;
+  clips: THREE.AnimationClip[];
+}
+
+function clipByName(clips: THREE.AnimationClip[], name: string): THREE.AnimationClip {
+  const exact = THREE.AnimationClip.findByName(clips, name);
+  if (exact) return exact;
+  const loose = clips.find((c) => c.name.toLowerCase() === name || c.name.toLowerCase().endsWith(name));
+  if (!loose) throw new Error(`Character is missing the ${name} clip`);
+  return loose;
+}
+
+export async function loadRigs(): Promise<Record<CharId, RigTemplate>> {
+  const loader = new GLTFLoader();
+  const base = import.meta.env.BASE_URL;
+  const entries = await Promise.all(
+    CHAR_IDS.map(async (id) => {
+      const gltf = await loader.loadAsync(`${base}models/${id}.glb`);
+      return [id, { scene: gltf.scene, clips: gltf.animations }] as const;
+    }),
+  );
+  return Object.fromEntries(entries) as unknown as Record<CharId, RigTemplate>;
+}
+
+export class CharacterVisual {
+  readonly root = new THREE.Group();
+  readonly mixer: THREE.AnimationMixer;
+  readonly actions: Record<ClipName, THREE.AnimationAction>;
+  current: ClipName = 'idle';
+  locomotion: ClipName = 'idle';
+  attacking = false;
+  height: number;
+
+  constructor(template: RigTemplate) {
+    const model = cloneSkinned(template.scene);
+    model.traverse((obj: THREE.Object3D) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+      }
+    });
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model);
+    model.position.y -= box.min.y;
+    this.height = Math.max(0.8, box.max.y - box.min.y);
+    this.root.add(model);
+    this.mixer = new THREE.AnimationMixer(model);
+    const actions = {} as Record<ClipName, THREE.AnimationAction>;
+    for (const name of CLIP_NAMES) {
+      const clip = clipByName(template.clips, name);
+      const action = this.mixer.clipAction(clip);
+      action.enabled = true;
+      action.play();
+      action.setEffectiveWeight(name === 'idle' ? 1 : 0);
+      if (name === 'attack' || name === 'hit') {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      } else {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+      }
+      actions[name] = action;
+    }
+    this.actions = actions;
+    this.mixer.addEventListener('finished', (ev) => {
+      const action = (ev as { action: THREE.AnimationAction }).action;
+      if (action === this.actions.attack || action === this.actions.hit) {
+        this.attacking = false;
+        this.fadeTo(this.locomotion, 0.16);
+      }
+    });
+  }
+
+  /** Local body only. Crossfades idle, walk, and run from speed. */
+  updateLocal(dt: number, desired: ClipName): void {
+    this.locomotion = desired;
+    if (!this.attacking && this.current !== desired) this.fadeTo(desired, 0.18);
+    this.mixer.update(dt);
+    if (this.attacking) {
+      const atk = this.actions.attack;
+      const dur = atk.getClip().duration || 0.5;
+      if (atk.paused || atk.time >= dur - 0.04 || (this.current !== 'attack' && this.current !== 'hit')) {
+        this.attacking = false;
+        if (this.current !== this.locomotion) this.fadeTo(this.locomotion, 0.12);
+      }
+    }
+  }
+
+  /** Used by the menu cards and the attack button. */
+  playClip(name: ClipName): void {
+    if (name === 'attack') {
+      this.attack();
+      return;
+    }
+    if (name === 'hit') {
+      const next = this.actions.hit;
+      const prev = this.actions[this.current];
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+      next.reset();
+      next.setEffectiveWeight(1);
+      next.play();
+      if (prev && prev !== next) prev.crossFadeTo(next, 0.08, false);
+      this.current = 'hit';
+      this.attacking = true;
+      return;
+    }
+    this.attacking = false;
+    this.locomotion = name;
+    this.fadeTo(name, 0.12);
+  }
+
+  attack(): void {
+    const next = this.actions.attack;
+    const prev = this.actions[this.current];
+    next.enabled = true;
+    next.setLoop(THREE.LoopOnce, 1);
+    next.clampWhenFinished = true;
+    next.reset();
+    next.setEffectiveWeight(1);
+    next.play();
+    if (prev && prev !== next) prev.crossFadeTo(next, 0.08, false);
+    this.current = 'attack';
+    this.attacking = true;
+  }
+
+  /**
+   * Remote bodies are driven only by the snapshots they send.
+   * This does not read the local keyboard.
+   */
+  applyRemote(clip: ClipName, time: number): void {
+    const name: ClipName = CLIP_NAMES.includes(clip) ? clip : 'idle';
+    for (const key of CLIP_NAMES) {
+      const action = this.actions[key];
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      action.clampWhenFinished = false;
+      action.enabled = true;
+      action.paused = false;
+      action.setEffectiveWeight(key === name ? 1 : 0);
+      action.play();
+    }
+    const action = this.actions[name];
+    const dur = action.getClip().duration || 1;
+    action.time = ((time % dur) + dur) % dur;
+    this.current = name;
+    this.attacking = name === 'attack' || name === 'hit';
+    this.mixer.update(0);
+  }
+
+  private fadeTo(name: ClipName, duration: number): void {
+    if (this.current === name) return;
+    const next = this.actions[name];
+    const prev = this.actions[this.current];
+    if (name === 'attack' || name === 'hit') {
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+    } else {
+      next.setLoop(THREE.LoopRepeat, Infinity);
+    }
+    next.enabled = true;
+    next.reset();
+    next.setEffectiveWeight(1);
+    next.play();
+    if (prev && prev !== next) prev.crossFadeTo(next, duration, false);
+    this.current = name;
+    this.attacking = name === 'attack' || name === 'hit';
+  }
+}

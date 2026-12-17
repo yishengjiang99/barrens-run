@@ -697,7 +697,19 @@ function updatePlayer(dt: number): void {
   const gaitRate = gait === 'run' ? (sprint ? 1.58 : 1) : 1;
   const speed = gait === 'run' ? (sprint ? 12.4 : 7.5) : gait === 'walk' ? 3.5 : 0;
   travel = gait === 'run' ? 1 : gait === 'walk' ? 0.42 : 0;
-  const resolved = resolveCollision(player.x + move.x * speed * dt, player.z + move.z * speed * dt, 0.42);
+  const intendedX = player.x + move.x * speed * dt;
+  const intendedZ = player.z + move.z * speed * dt;
+  let resolved = resolveCollision(intendedX, intendedZ, 0.42);
+  if (moving) {
+    const rise = terrainHeight(intendedX, intendedZ) - terrainHeight(player.x, player.z);
+    const blocked = Math.hypot(resolved.x - intendedX, resolved.z - intendedZ);
+    if (rise > 0.04 && rise < 0.65 && blocked > 0.05) {
+      const stepX = player.x + move.x * 0.42;
+      const stepZ = player.z + move.z * 0.42;
+      const stepped = resolveCollision(stepX, stepZ, 0.42);
+      if (Math.hypot(stepped.x - stepX, stepped.z - stepZ) < 0.08) resolved = stepped;
+    }
+  }
   player.x = resolved.x;
   player.z = resolved.z;
 
@@ -705,6 +717,7 @@ function updatePlayer(dt: number): void {
   const wasGrounded = player.grounded;
   let jumped = false;
   if (input.jumpQueued && player.grounded) {
+    player.y = Math.max(player.y, ground);
     player.vy = 5.4;
     player.grounded = false;
     jumped = true;
@@ -713,13 +726,15 @@ function updatePlayer(dt: number): void {
   if (!player.grounded) {
     player.vy -= 18 * dt;
     player.y += player.vy * dt;
-    if (player.y <= ground) {
+    if (player.y <= ground && player.vy <= 0) {
       player.y = ground;
       player.vy = 0;
       player.grounded = true;
     }
   } else {
-    player.y = ground;
+    const rise = ground - player.y;
+    if (rise > 0.02 && rise < 0.7) player.y += Math.min(rise, 6 * dt);
+    else player.y = ground;
   }
   const landed = !wasGrounded && player.grounded;
 
@@ -1160,6 +1175,12 @@ const debug = {
     phrase: audio.phrase,
     blend: audio.blend,
   }),
+  touch: () => ({
+    forward: input.touchForward,
+    strafe: input.touchStrafe,
+    sprint: input.stickSprint,
+    coarse: input.coarse,
+  }),
   zone: () => dominantZone(player.x, player.z),
   zoneWeights: () => zoneWeights(player.x, player.z),
   computeSpatialParams,
@@ -1316,12 +1337,6 @@ document.getElementById('btn-run')?.addEventListener('click', () => {
   const on = input.toggleRun();
   document.getElementById('btn-run')?.setAttribute('aria-pressed', on ? 'true' : 'false');
 });
-document.getElementById('btn-look')?.addEventListener('click', () => {
-  const steer = input.toggleSteer();
-  const btn = document.getElementById('btn-look');
-  btn?.setAttribute('aria-pressed', steer ? 'true' : 'false');
-  if (btn) btn.textContent = steer ? 'Steer' : 'Free';
-});
 document.getElementById('btn-mute')?.addEventListener('click', () => {
   audio.unlock();
   audio.toggleMute();
@@ -1361,7 +1376,7 @@ document.body.classList.toggle('touch', input.coarse);
 document.body.classList.add('menu-open');
 if (input.coarse) {
   const hint = document.querySelector('.hint');
-  if (hint) hint.textContent = 'Stick moves · Steer turns with the drag · Free orbits · pinch zooms · tap a target';
+  if (hint) hint.textContent = 'Left thumb moves · push the rim to sprint · right thumb looks · pinch zooms · tap a target';
 }
 window.addEventListener('beforeunload', () => net.stop());
 

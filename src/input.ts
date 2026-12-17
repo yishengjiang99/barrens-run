@@ -8,10 +8,9 @@ export class Input {
   touchStrafe = 0;
   /** Latched by the Run button. Full-tilt on the stick also sprints. */
   touchRun = false;
-  /** Right-side drag turns the body. Free-look leaves facing alone. */
-  touchSteer = true;
   stickSprint = false;
-  readonly coarse = navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
+  /** Touch HUD. Turns on for a touch screen, or on the first finger, not from window width. */
+  private touchMode = navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
   lookDx = 0;
   lookDy = 0;
   attackQueued = false;
@@ -34,6 +33,10 @@ export class Input {
   private pinchDist = 0;
   private tapStart: { id: number; x: number; y: number; t: number } | null = null;
   private press = new Map<number, { x: number; y: number; dragged: boolean; suppress: boolean }>();
+
+  get coarse(): boolean {
+    return this.touchMode;
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
@@ -132,11 +135,6 @@ export class Input {
     return this.touchRun;
   }
 
-  toggleSteer(): boolean {
-    this.touchSteer = !this.touchSteer;
-    return this.touchSteer;
-  }
-
   axis(): { forward: number; strafe: number; run: boolean } {
     let forward = 0;
     let strafe = 0;
@@ -170,131 +168,155 @@ export class Input {
     return z;
   }
 
-  private bindTouch(): void {
+  private enableTouch(): void {
+    if (this.touchMode) return;
+    this.touchMode = true;
+    document.body.classList.add('touch');
+  }
+
+  private stickRadius(): number {
     const stick = document.getElementById('stick');
-    const look = document.getElementById('lookpad');
+    return Math.max(48, (stick?.offsetWidth || 132) * 0.42);
+  }
+
+  private placeStick(x: number, y: number): void {
+    const stick = document.getElementById('stick');
+    if (!stick) return;
+    const w = stick.offsetWidth || 132;
+    const h = stick.offsetHeight || 132;
+    stick.style.left = `${x - w / 2}px`;
+    stick.style.top = `${y - h / 2}px`;
+    stick.style.bottom = 'auto';
+    stick.classList.add('alive');
+  }
+
+  private parkStick(): void {
+    const stick = document.getElementById('stick');
+    if (!stick) return;
+    stick.style.left = '';
+    stick.style.top = '';
+    stick.style.bottom = '';
+    stick.classList.remove('alive', 'sprinting');
+    const knob = document.getElementById('knob');
+    if (knob) knob.style.transform = 'translate(0px, 0px)';
+  }
+
+  private setStick(clientX: number, clientY: number): void {
+    const dx = clientX - this.stickOrigin.x;
+    const dy = clientY - this.stickOrigin.y;
+    const max = this.stickRadius();
+    const mag = Math.hypot(dx, dy) || 1;
+    const k = Math.min(1, mag / max);
+    this.touchStrafe = (dx / mag) * k;
+    this.touchForward = (-dy / mag) * k;
+    this.stickSprint = k >= 0.85;
+    const stick = document.getElementById('stick');
+    stick?.classList.toggle('sprinting', this.stickSprint);
+    const knob = document.getElementById('knob');
+    if (knob) {
+      const reach = Math.min(max, mag);
+      knob.style.transform = `translate(${(dx / mag) * reach}px, ${(dy / mag) * reach}px)`;
+    }
+  }
+
+  private onUi(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    return !!el?.closest?.('#touch-buttons, button, input, a, #audio-controls, #menu, #mic-note');
+  }
+
+  private inMoveZone(x: number, y: number): boolean {
+    return x < window.innerWidth * 0.48 && y > window.innerHeight * 0.18;
+  }
+
+  private bindTouch(): void {
     const jump = document.getElementById('btn-jump');
     const attack = document.getElementById('btn-attack');
     const use = document.getElementById('btn-use');
-    if (!stick || !look) return;
-
-    const setStick = (clientX: number, clientY: number) => {
-      const dx = clientX - this.stickOrigin.x;
-      const dy = clientY - this.stickOrigin.y;
-      const max = 54;
-      const mag = Math.hypot(dx, dy) || 1;
-      const k = Math.min(1, mag / max);
-      this.touchStrafe = (dx / mag) * k;
-      this.touchForward = (-dy / mag) * k;
-      this.stickSprint = k >= 0.75;
-      const knob = document.getElementById('knob');
-      if (knob) {
-        const ox = (dx / mag) * k * 28;
-        const oy = (dy / mag) * k * 28;
-        knob.style.transform = `translate(${ox}px, ${oy}px)`;
-      }
+    const press = (el: HTMLElement | null, flag: 'jumpQueued' | 'attackQueued' | 'interactQueued') => {
+      el?.addEventListener('touchstart', (e) => {
+        this.enableTouch();
+        this[flag] = true;
+        e.preventDefault();
+      }, { passive: false });
+      el?.addEventListener('click', () => { this[flag] = true; });
     };
+    press(jump, 'jumpQueued');
+    press(attack, 'attackQueued');
+    press(use, 'interactQueued');
 
-    stick.addEventListener('touchstart', (e) => {
-      const t = e.changedTouches[0];
-      this.stickId = t.identifier;
-      const rect = stick.getBoundingClientRect();
-      this.stickOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-      setStick(t.clientX, t.clientY);
-      e.preventDefault();
-    }, { passive: false });
-    stick.addEventListener('touchmove', (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === this.stickId) setStick(t.clientX, t.clientY);
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') this.enableTouch();
+    });
+
+    window.addEventListener('touchstart', (e) => {
+      this.enableTouch();
+      if (e.touches.length >= 2) {
+        this.lookId = null;
+        this.tapStart = null;
+        this.pinch(e);
+        return;
       }
-      e.preventDefault();
+      const t = e.changedTouches[0];
+      if (this.onUi(t.target)) {
+        this.tapStart = null;
+        return;
+      }
+      if (this.stickId == null && (this.inMoveZone(t.clientX, t.clientY) || (t.target as HTMLElement | null)?.closest?.('#stick'))) {
+        this.stickId = t.identifier;
+        this.stickOrigin = { x: t.clientX, y: t.clientY };
+        this.placeStick(t.clientX, t.clientY);
+        this.setStick(t.clientX, t.clientY);
+        e.preventDefault();
+        return;
+      }
+      if (this.lookId == null) {
+        this.lookId = t.identifier;
+        this.lookLast = { x: t.clientX, y: t.clientY };
+        this.tapStart = { id: t.identifier, x: t.clientX, y: t.clientY, t: performance.now() };
+        e.preventDefault();
+      }
     }, { passive: false });
-    const endStick = (e: TouchEvent) => {
+
+    window.addEventListener('touchmove', (e) => {
+      const lookers = [...e.touches].filter((t) => t.identifier !== this.stickId);
+      if (lookers.length >= 2) {
+        this.lookId = null;
+        this.tapStart = null;
+        this.pinch(e);
+        for (const t of e.changedTouches) {
+          if (t.identifier === this.stickId) this.setStick(t.clientX, t.clientY);
+        }
+        e.preventDefault();
+        return;
+      }
+      this.pinchDist = 0;
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.stickId) this.setStick(t.clientX, t.clientY);
+        if (t.identifier === this.lookId) {
+          const dx = t.clientX - this.lookLast.x;
+          const dy = t.clientY - this.lookLast.y;
+          this.lookDx += dx;
+          this.lookDy += dy;
+          this.lookLast = { x: t.clientX, y: t.clientY };
+          this.lookSteers = true;
+          if (this.tapStart && Math.hypot(t.clientX - this.tapStart.x, t.clientY - this.tapStart.y) > 14) this.tapStart = null;
+        }
+      }
+      if (this.stickId != null || this.lookId != null) e.preventDefault();
+    }, { passive: false });
+
+    const endTouch = (e: TouchEvent) => {
       for (const t of e.changedTouches) {
         if (t.identifier === this.stickId) {
           this.stickId = null;
           this.touchForward = 0;
           this.touchStrafe = 0;
           this.stickSprint = false;
-          const knob = document.getElementById('knob');
-          if (knob) knob.style.transform = 'translate(0px, 0px)';
+          this.parkStick();
         }
-      }
-    };
-    stick.addEventListener('touchend', endStick);
-    stick.addEventListener('touchcancel', endStick);
-
-    look.addEventListener('touchstart', (e) => {
-      const t = e.changedTouches[0];
-      this.lookId = t.identifier;
-      this.lookLast = { x: t.clientX, y: t.clientY };
-      e.preventDefault();
-    }, { passive: false });
-    look.addEventListener('touchmove', (e) => {
-      if (e.touches.length >= 2) return;
-      for (const t of e.changedTouches) {
-        if (t.identifier !== this.lookId) continue;
-        this.lookDx += t.clientX - this.lookLast.x;
-        this.lookDy += t.clientY - this.lookLast.y;
-        this.lookLast = { x: t.clientX, y: t.clientY };
-        if (this.touchSteer) this.lookSteers = true;
-      }
-      e.preventDefault();
-    }, { passive: false });
-    const endLook = (e: TouchEvent) => {
-      for (const t of e.changedTouches) {
         if (t.identifier === this.lookId) this.lookId = null;
       }
-    };
-    look.addEventListener('touchend', endLook);
-    look.addEventListener('touchcancel', endLook);
-
-    jump?.addEventListener('touchstart', (e) => {
-      this.jumpQueued = true;
-      e.preventDefault();
-    }, { passive: false });
-    attack?.addEventListener('touchstart', (e) => {
-      this.attackQueued = true;
-      e.preventDefault();
-    }, { passive: false });
-    use?.addEventListener('touchstart', (e) => {
-      this.interactQueued = true;
-      e.preventDefault();
-    }, { passive: false });
-    jump?.addEventListener('click', () => { this.jumpQueued = true; });
-    attack?.addEventListener('click', () => { this.attackQueued = true; });
-    use?.addEventListener('click', () => { this.interactQueued = true; });
-    this.bindPinchAndTap();
-  }
-
-  private bindPinchAndTap(): void {
-    const track = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
-        this.pinchDist = 0;
-        return;
-      }
-      const a = e.touches[0];
-      const b = e.touches[1];
-      const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-      if (this.pinchDist > 0) this.zoomAcc += (this.pinchDist - dist) * 1.6;
-      this.pinchDist = dist;
-      this.tapStart = null;
-      e.preventDefault();
-    };
-    window.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 1) {
-        const t = e.touches[0];
-        const el = t.target as HTMLElement | null;
-        if (el?.closest?.('#stick, #touch-buttons, button, input, a')) this.tapStart = null;
-        else this.tapStart = { id: t.identifier, x: t.clientX, y: t.clientY, t: performance.now() };
-      } else {
-        this.tapStart = null;
-      }
-      track(e);
-    }, { passive: false });
-    window.addEventListener('touchmove', (e) => track(e), { passive: false });
-    window.addEventListener('touchend', (e) => {
-      track(e);
+      if (e.touches.length < 2) this.pinchDist = 0;
       const start = this.tapStart;
       this.tapStart = null;
       if (!start || e.touches.length > 0) return;
@@ -302,10 +324,22 @@ export class Input {
       if (!t) return;
       const moved = Math.hypot(t.clientX - start.x, t.clientY - start.y);
       if (moved < 14 && performance.now() - start.t < 400) this.onSelect(t.clientX, t.clientY);
-    });
-    window.addEventListener('touchcancel', () => {
+    };
+    window.addEventListener('touchend', endTouch);
+    window.addEventListener('touchcancel', (e) => {
       this.pinchDist = 0;
       this.tapStart = null;
+      endTouch(e);
     });
+  }
+
+  private pinch(e: TouchEvent): void {
+    const pts = [...e.touches].filter((t) => t.identifier !== this.stickId);
+    const pair = pts.length >= 2 ? pts : [...e.touches];
+    if (pair.length < 2) return;
+    const dist = Math.hypot(pair[0].clientX - pair[1].clientX, pair[0].clientY - pair[1].clientY);
+    if (this.pinchDist > 0) this.zoomAcc += (this.pinchDist - dist) * 1.6;
+    this.pinchDist = dist;
+    e.preventDefault();
   }
 }

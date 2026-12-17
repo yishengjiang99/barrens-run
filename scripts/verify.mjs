@@ -141,6 +141,8 @@ try {
 
   await page.screenshot({ path: `${ART}/dryreach-menu.png` });
   console.log('saved menu screenshot');
+  const desktopTouch = await page.evaluate(() => document.body.classList.contains('touch'));
+  check(!desktopTouch, 'a mouse desktop does not show the touch HUD');
 
   await page.click('#enter');
   await page.waitForFunction(() => window.__DRYREACH__.mode === 'play', null, { timeout: 10000 });
@@ -682,11 +684,12 @@ try {
   check(p1Err.length === 0 && p2Err.length === 0, `public room adds no console errors (${p1Err.length + p2Err.length})`);
   await pub.close();
 
-  async function checkHandheld(width, height, label) {
+  async function checkHandheld(width, height, label, scale) {
     const ctx = await browser.newContext({
       viewport: { width, height },
       hasTouch: true,
       isMobile: true,
+      deviceScaleFactor: scale,
     });
     const p = await ctx.newPage();
     const errs = [];
@@ -703,78 +706,13 @@ try {
       return { wide, enterH: enter.height, enterW: enter.width, touch: document.body.classList.contains('touch') };
     });
     console.log(label, 'menu', fit);
+    check(fit.touch, `${label} touch HUD is armed on a touch screen`);
     check(!fit.wide, `${label} menu has no horizontal overflow`);
     check(fit.enterH >= 44 && fit.enterW >= 44, `${label} enter is ${Math.round(fit.enterW)}×${Math.round(fit.enterH)}`);
     await p.click('#enter');
     await p.waitForFunction(() => window.__DRYREACH__.mode === 'play', null, { timeout: 10000 });
     const locked = await p.evaluate(() => !!document.pointerLockElement);
     check(!locked, `${label} plays without pointer lock`);
-    const buttons = await p.evaluate(() => ['btn-jump', 'btn-attack', 'btn-use', 'btn-mic', 'btn-mute', 'btn-menu', 'btn-run', 'btn-look'].map((id) => {
-      const el = document.getElementById(id);
-      const r = el.getBoundingClientRect();
-      const shown = getComputedStyle(el).display !== 'none' && r.width >= 1 && r.height >= 1;
-      return { id, w: r.width, h: r.height, shown };
-    }));
-    for (const b of buttons) {
-      check(b.shown && b.w >= 44 && b.h >= 44, `${label} ${b.id} is ${Math.round(b.w)}×${Math.round(b.h)}`);
-    }
-    const before = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-    const touchResult = await p.evaluate(() => {
-      const fire = (el, type, x, y, id) => {
-        const touch = new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y });
-        const list = type === 'touchend' ? [] : [touch];
-        el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: [touch] }));
-      };
-      const stick = document.getElementById('stick');
-      const look = document.getElementById('lookpad');
-      const sr = stick.getBoundingClientRect();
-      const lr = look.getBoundingClientRect();
-      fire(stick, 'touchstart', sr.left + sr.width / 2, sr.top + sr.height / 2, 1);
-      fire(stick, 'touchmove', sr.left + sr.width / 2, sr.top + sr.height / 2 - 50, 1);
-      fire(look, 'touchstart', lr.left + 30, lr.top + 40, 2);
-      fire(look, 'touchmove', lr.left + 110, lr.top + 40, 2);
-      return { stickTop: sr.top, lookW: lr.width };
-    });
-    console.log(label, 'touch', touchResult);
-    await p.waitForTimeout(600);
-    const after = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-    const moved = Math.hypot(after.x - before.x, after.z - before.z);
-    check(moved > 0.15, `${label} joystick moves (${moved.toFixed(2)} m)`);
-    check(Math.abs(after.yaw - before.yaw) > 0.01, `${label} look drag yaws (${before.yaw.toFixed(3)} -> ${after.yaw.toFixed(3)})`);
-    check(Math.abs(after.facing - before.facing) > 0.01, `${label} Steer drag turns facing (${before.facing.toFixed(3)} -> ${after.facing.toFixed(3)})`);
-    await p.evaluate(() => {
-      const end = (el, id) => {
-        const t = new Touch({ identifier: id, target: el, clientX: 0, clientY: 0 });
-        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [t] }));
-      };
-      end(document.getElementById('stick'), 1);
-      end(document.getElementById('lookpad'), 2);
-    });
-    await p.click('#btn-look');
-    const freeLabel = await p.evaluate(() => document.getElementById('btn-look').textContent);
-    check(freeLabel === 'Free', `${label} look toggle reads ${freeLabel}`);
-    await p.evaluate(() => {
-      window.__DRYREACH__.setCamYaw(0);
-      window.__DRYREACH__.setFacing(Math.PI);
-    });
-    const freeBefore = await p.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-    await p.evaluate(() => {
-      const look = document.getElementById('lookpad');
-      const lr = look.getBoundingClientRect();
-      const fire = (type, x, y) => {
-        const touch = new Touch({ identifier: 7, target: look, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y });
-        const list = type === 'touchend' ? [] : [touch];
-        look.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: [touch] }));
-      };
-      fire('touchstart', lr.left + 40, lr.top + 50);
-      fire('touchmove', lr.left + 140, lr.top + 50);
-      fire('touchend', 0, 0);
-    });
-    await p.waitForTimeout(250);
-    const freeAfter = await p.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-    console.log(label, 'free look', freeBefore, freeAfter);
-    check(Math.abs(freeAfter.yaw - freeBefore.yaw) > 0.01, `${label} Free-look yaws (${freeBefore.yaw.toFixed(3)} -> ${freeAfter.yaw.toFixed(3)})`);
-    check(Math.abs(freeAfter.facing - freeBefore.facing) < 0.02, `${label} Free-look leaves facing (${freeBefore.facing.toFixed(3)} -> ${freeAfter.facing.toFixed(3)})`);
     const dist0 = await p.evaluate(() => window.__DRYREACH__.camDist);
     await p.evaluate(() => {
       const el = document.getElementById('view');
@@ -782,23 +720,104 @@ try {
         const touches = points.map((pt, i) => new Touch({
           identifier: 20 + i, target: el, clientX: pt.x, clientY: pt.y, pageX: pt.x, pageY: pt.y, screenX: pt.x, screenY: pt.y,
         }));
-        el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches: touches }));
+        const list = type === 'touchend' ? [] : touches;
+        el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: touches }));
       };
-      fire('touchstart', [{ x: 120, y: 280 }, { x: 200, y: 280 }]);
-      fire('touchmove', [{ x: 60, y: 280 }, { x: 300, y: 280 }]);
+      const w = window.innerWidth;
+      fire('touchstart', [{ x: w * 0.62, y: 220 }, { x: w * 0.74, y: 240 }]);
+      fire('touchmove', [{ x: w * 0.48, y: 220 }, { x: w * 0.9, y: 240 }]);
       fire('touchend', []);
     });
     await p.waitForTimeout(400);
     const dist1 = await p.evaluate(() => window.__DRYREACH__.camDist);
     console.log(label, 'pinch', dist0, dist1);
     check(Math.abs(dist1 - dist0) > 0.15, `${label} pinch zoom (${dist0.toFixed(2)} -> ${dist1.toFixed(2)})`);
+    const minThumb = label === 'ipad' ? 56 : 48;
+    const buttons = await p.evaluate(() => ['btn-jump', 'btn-attack', 'btn-use', 'btn-mic', 'btn-mute', 'btn-menu', 'btn-run'].map((id) => {
+      const el = document.getElementById(id);
+      const r = el.getBoundingClientRect();
+      const shown = getComputedStyle(el).display !== 'none' && r.width >= 1 && r.height >= 1;
+      return { id, w: r.width, h: r.height, shown };
+    }));
+    for (const b of buttons) {
+      const need = (b.id === 'btn-jump' || b.id === 'btn-attack' || b.id === 'btn-use') ? minThumb : 44;
+      check(b.shown && b.w >= need && b.h >= need, `${label} ${b.id} is ${Math.round(b.w)}×${Math.round(b.h)}`);
+    }
+    const before = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+    const touchResult = await p.evaluate(() => {
+      const fire = (el, type, x, y, id, extra = []) => {
+        const touches = type === 'touchend' ? extra : [new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y }), ...extra];
+        const changed = [new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y })];
+        el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches: changed }));
+      };
+      const view = document.getElementById('view');
+      const sx = 80;
+      const sy = window.innerHeight - 90;
+      fire(view, 'touchstart', sx, sy, 1);
+      fire(view, 'touchmove', sx, sy - 12, 1);
+      const nudge = window.__DRYREACH__.touch();
+      const stick = document.getElementById('stick');
+      const reach = Math.max(48, stick.offsetWidth * 0.42);
+      fire(view, 'touchmove', sx, sy - reach, 1);
+      const full = window.__DRYREACH__.touch();
+      const lx = window.innerWidth * 0.72;
+      const ly = window.innerHeight * 0.42;
+      fire(view, 'touchstart', lx, ly, 2);
+      fire(view, 'touchmove', lx + 90, ly, 2);
+      return { nudge: nudge.sprint, sprint: full.sprint, forward: full.forward, reach };
+    });
+    console.log(label, 'touch', touchResult);
+    await p.waitForTimeout(500);
+    const after = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+    const moved = Math.hypot(after.x - before.x, after.z - before.z);
+    check(moved > 0.15, `${label} joystick moves (${moved.toFixed(2)} m)`);
+    check(touchResult.sprint && !touchResult.nudge, `${label} outer rim sprints (nudge ${touchResult.nudge}, full ${touchResult.sprint})`);
+    check(Math.abs(after.yaw - before.yaw) > 0.01, `${label} right drag yaws (${before.yaw.toFixed(3)} -> ${after.yaw.toFixed(3)})`);
+    check(Math.abs(after.facing - before.facing) > 0.01, `${label} right drag turns facing (${before.facing.toFixed(3)} -> ${after.facing.toFixed(3)})`);
+    check(Math.sign(after.yaw - before.yaw) === Math.sign(after.facing - before.facing), `${label} look turns camera and body together`);
+    await p.evaluate(() => {
+      const view = document.getElementById('view');
+      for (const id of [1, 2]) {
+        const t = new Touch({ identifier: id, target: view, clientX: 0, clientY: 0, pageX: 0, pageY: 0, screenX: 0, screenY: 0 });
+        view.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t] }));
+      }
+    });
+    await p.waitForTimeout(400);
+    const y0 = await p.evaluate(() => window.__DRYREACH__.position().y);
+    await p.evaluate(() => {
+      const el = document.getElementById('btn-jump');
+      const r = el.getBoundingClientRect();
+      const t = new Touch({ identifier: 3, target: el, clientX: r.left + 8, clientY: r.top + 8, pageX: r.left + 8, pageY: r.top + 8, screenX: r.left + 8, screenY: r.top + 8 });
+      el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+    });
+    let y1 = y0;
+    for (let i = 0; i < 20; i++) {
+      await p.waitForTimeout(50);
+      y1 = Math.max(y1, await p.evaluate(() => window.__DRYREACH__.position().y));
+    }
+    check(y1 > y0 + 0.15, `${label} jump rises (${y0.toFixed(2)} -> ${y1.toFixed(2)})`);
+    const struck = await p.evaluate(async () => {
+      const el = document.getElementById('btn-attack');
+      const r = el.getBoundingClientRect();
+      const t = new Touch({ identifier: 4, target: el, clientX: r.left + 8, clientY: r.top + 8, pageX: r.left + 8, pageY: r.top + 8, screenX: r.left + 8, screenY: r.top + 8 });
+      el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+      for (let i = 0; i < 40; i++) {
+        if (window.__DRYREACH__.anim === 'attack' || window.__DRYREACH__.attacking) return 'attack';
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return window.__DRYREACH__.anim;
+    });
+    check(struck === 'attack', `${label} strike plays the attack (${struck})`);
+    if (label === 'ipad') await p.screenshot({ path: '/opt/cursor/artifacts/ipad-controls.png' });
+    const calls = await p.evaluate(() => window.__DRYREACH__.drawCalls);
+    check(calls > 5 && calls < 80, `${label} draw calls ${calls} stay under 80`);
     check(errs.length === 0, `${label} has zero errors (${errs.length})`);
     if (errs.length) console.log(label, errs.slice(0, 6).join('\n'));
     await ctx.close();
   }
 
-  await checkHandheld(390, 844, 'phone');
-  await checkHandheld(820, 1180, 'ipad');
+  await checkHandheld(390, 844, 'phone', 2);
+  await checkHandheld(1180, 820, 'ipad', 2);
 } finally {
   await browser.close();
   server.kill('SIGTERM');

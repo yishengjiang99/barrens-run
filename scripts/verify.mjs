@@ -69,6 +69,8 @@ try {
     const res = await fetch(`${BASE}sfx/${name}`);
     check(res.status === 200, `${name} HTTP ${res.status}`);
   }
+  const scoreRes = await fetch(`${BASE}music/dryreach-savanna.mp3`);
+  check(scoreRes.status === 200, `dryreach-savanna.mp3 HTTP ${scoreRes.status}`);
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   const errors = [];
   track(page, errors);
@@ -149,6 +151,14 @@ try {
   check(calls > 5 && calls < 80, `draw calls ${calls} are under 80`);
   const audio0 = await page.evaluate(() => window.__DRYREACH__.audio());
   check(audio0.running, `audio running (state gain ${audio0.musicGain})`);
+  let score = audio0;
+  for (let i = 0; i < 40 && !(score.soundtrack === 'track' && score.scorePlaying); i++) {
+    await page.waitForTimeout(100);
+    score = await page.evaluate(() => window.__DRYREACH__.audio());
+  }
+  console.log('soundtrack', score.soundtrack, score.musicDuration, score.musicGain);
+  check(score.soundtrack === 'track' && score.musicDuration > 100 && score.scorePlaying, `Red Mesa Dusk is playing (${score.soundtrack}, ${Number(score.musicDuration).toFixed(1)}s)`);
+  check(score.musicGain > 0 && score.musicGain < 0.5, `score sits under the ambience (gain ${score.musicGain})`);
 
   await page.screenshot({ path: `${ART}/dryreach-junction.png` });
   console.log('saved junction screenshot');
@@ -373,7 +383,10 @@ try {
   }
   await page.keyboard.up('KeyW');
   const stillMuted = await page.evaluate(() => window.__DRYREACH__.audio());
-  check(stepsAfter > stepsBefore && stillMuted.musicGain === 0, `footsteps continue while music is muted (${stepsBefore} -> ${stepsAfter})`);
+  check(stepsAfter > stepsBefore && stillMuted.musicGain === 0 && stillMuted.soundtrack === 'track', `footsteps continue while music is muted (${stepsBefore} -> ${stepsAfter})`);
+  await page.keyboard.press('KeyM');
+  const restored = await page.evaluate(() => window.__DRYREACH__.audio());
+  check(!restored.muted && restored.soundtrack === 'track' && restored.musicGain > 0 && restored.musicGain < 0.5 && restored.sfxGain > 0, `unmute brings only the score back (gain ${restored.musicGain})`);
 
   check(errors.length === playErrorsAtEnter || errors.length === 0, `gameplay adds no console errors (total ${errors.length})`);
   if (errors.length) console.log('errors so far', errors.slice(0, 12).join('\n'));

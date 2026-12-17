@@ -22,6 +22,7 @@ export interface ChestState {
   x: number;
   z: number;
   open: boolean;
+  base: THREE.Object3D;
   lid: THREE.Object3D;
 }
 
@@ -44,6 +45,7 @@ export interface WorldHandles {
   fireLight: THREE.PointLight;
   chests: ChestState[];
   props: PropState[];
+  creatures: { birds: THREE.InstancedMesh; beasts: THREE.InstancedMesh };
   dust: THREE.Points;
   update(time: number, dt: number, focus: THREE.Vector3): void;
 }
@@ -132,6 +134,7 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
     fireLight,
     chests,
     props: props.list,
+    creatures: { birds: creatures.birds, beasts: creatures.beasts },
     dust,
     update(time, dt, focus) {
       grassTime.value = time;
@@ -999,8 +1002,11 @@ function makeChests(scene: THREE.Scene): ChestState[] {
   ];
   return specs.map((spec) => {
     const parts = makeChest(spec.x, spec.z);
+    const pick = { kind: 'chest', id: spec.id, name: spec.name };
+    parts.base.userData.pick = pick;
+    parts.lid.userData.pick = pick;
     scene.add(parts.base, parts.lid);
-    return { ...spec, open: false, lid: parts.lid };
+    return { ...spec, open: false, base: parts.base, lid: parts.lid };
   });
 }
 
@@ -1018,6 +1024,7 @@ function makeProps(scene: THREE.Scene): {
   pole.translate(-137, yb + 1.05, 9);
   const poleMesh = new THREE.Mesh(pole, WOOD);
   poleMesh.castShadow = true;
+  poleMesh.userData.pick = { kind: 'prop', id: 'banner', name: 'Camp banner' };
   scene.add(poleMesh);
   const flag = new THREE.PlaneGeometry(1.15, 0.7, 1, 4);
   flag.translate(0.6, 0, 0);
@@ -1041,6 +1048,7 @@ function makeProps(scene: THREE.Scene): {
   const flagMesh = new THREE.Mesh(flag, flagMat);
   flagMesh.position.set(-137, yb + 1.7, 9);
   scene.add(flagMesh);
+  flagMesh.userData.pick = { kind: 'prop', id: 'banner', name: 'Camp banner' };
   list.push({ id: 'banner', name: 'Camp banner', x: -137, z: 9, kind: 'banner', mesh: flagMesh, pulse: 0 });
 
   const drumY = terrainHeight(-154, 20);
@@ -1048,6 +1056,7 @@ function makeProps(scene: THREE.Scene): {
   drum.position.set(-154, drumY + 0.28, 20);
   drum.castShadow = true;
   scene.add(drum);
+  drum.userData.pick = { kind: 'prop', id: 'drum', name: 'Hide drum' };
   list.push({ id: 'drum', name: 'Hide drum', x: -154, z: 20, kind: 'drum', mesh: drum, pulse: 0 });
 
   const sackY = terrainHeight(-138, 27);
@@ -1056,6 +1065,7 @@ function makeProps(scene: THREE.Scene): {
   sack.position.set(-138, sackY + 0.32, 27);
   sack.castShadow = true;
   scene.add(sack);
+  sack.userData.pick = { kind: 'prop', id: 'sack', name: 'Water sack' };
   list.push({ id: 'sack', name: 'Water sack', x: -138, z: 27, kind: 'sack', mesh: sack, pulse: 0 });
 
   return { list, bannerTime, bannerBoost };
@@ -1115,6 +1125,7 @@ function makeCreatures(): { birds: THREE.InstancedMesh; beasts: THREE.InstancedM
   const birdMat = standard(0x3e342c, 0.7);
   const birds = new THREE.InstancedMesh(geo, birdMat, 5);
   birds.castShadow = false;
+  birds.userData.pickKind = 'bird';
   const beastBody = new THREE.BoxGeometry(1.1, 0.55, 0.45);
   beastBody.translate(0, 0.7, 0);
   const head = new THREE.BoxGeometry(0.28, 0.22, 0.4);
@@ -1132,6 +1143,7 @@ function makeCreatures(): { birds: THREE.InstancedMesh; beasts: THREE.InstancedM
   const beastMat = standard(0x6a5438, 0.9);
   const beasts = new THREE.InstancedMesh(beastGeo, beastMat, 3);
   beasts.castShadow = false;
+  beasts.userData.pickKind = 'beast';
   const dummy = new THREE.Object3D();
   const birdPaths = [
     { cx: 10, cz: -20, r: 28, y: 18, speed: 0.08, phase: 0 },

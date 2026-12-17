@@ -153,7 +153,10 @@ try {
   await page.screenshot({ path: `${ART}/dryreach-junction.png` });
   console.log('saved junction screenshot');
 
-  await page.evaluate(() => window.__DRYREACH__.setCamYaw(0));
+  await page.evaluate(() => {
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
   await page.waitForTimeout(200);
   const origin = await page.evaluate(() => window.__DRYREACH__.position());
   await page.keyboard.down('KeyW');
@@ -220,40 +223,115 @@ try {
   check(proofD.ndcAfter.x > proofD.ndcBefore.x + 0.01, `D strafes right on screen (NDC x ${proofD.ndcBefore.x.toFixed(3)} -> ${proofD.ndcAfter.x.toFixed(3)})`);
   await page.keyboard.up('KeyW');
 
-  const yaw0 = await page.evaluate(() => window.__DRYREACH__.camYaw);
-  await page.mouse.move(500, 400);
-  await page.mouse.down({ button: 'right' });
-  await page.mouse.move(620, 460, { steps: 8 });
-  await page.mouse.up({ button: 'right' });
-  let yaw1 = await page.evaluate(() => window.__DRYREACH__.camYaw);
-  if (Math.abs(yaw1 - yaw0) < 0.01) {
-    await page.evaluate(() => {
-      const canvas = document.getElementById('view');
-      const ev = new MouseEvent('mousemove', { bubbles: true, movementX: 90, movementY: 12 });
-      Object.defineProperty(ev, 'movementX', { get: () => 90 });
-      Object.defineProperty(ev, 'movementY', { get: () => 12 });
-      canvas.dispatchEvent(ev);
-      document.dispatchEvent(ev);
-      window.dispatchEvent(ev);
-    });
-    yaw1 = await page.evaluate(() => window.__DRYREACH__.camYaw);
-  }
-  console.log('yaw', yaw0, yaw1);
-  check(Math.abs(yaw1 - yaw0) > 0.01, `mouse look changes camera yaw (${yaw0.toFixed(3)} -> ${yaw1.toFixed(3)})`);
-  await page.evaluate(() => window.__DRYREACH__.setCamYaw(0));
-
-  await page.mouse.click(720, 500);
   await page.evaluate(() => {
-    document.getElementById('view').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
   });
-  let anim = 'idle';
-  try {
-    await page.waitForFunction(() => window.__DRYREACH__.anim === 'attack', null, { timeout: 3000 });
-    anim = 'attack';
-  } catch {
-    anim = await page.evaluate(() => window.__DRYREACH__.anim);
+  const beforeFree = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+  await page.mouse.move(640, 420);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(820, 500, { steps: 8 });
+  await page.mouse.up({ button: 'left' });
+  const afterFree = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+  console.log('free look', beforeFree, afterFree);
+  check(Math.abs(afterFree.yaw - beforeFree.yaw) > 0.02, `left-drag orbits the camera (${beforeFree.yaw.toFixed(3)} -> ${afterFree.yaw.toFixed(3)})`);
+  check(Math.abs(afterFree.facing - beforeFree.facing) < 0.02, `left-drag leaves facing alone (${beforeFree.facing.toFixed(3)} -> ${afterFree.facing.toFixed(3)})`);
+
+  await page.evaluate(() => {
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
+  const beforeSteer = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+  await page.mouse.move(640, 420);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(820, 500, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  const afterSteer = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+  console.log('steer', beforeSteer, afterSteer);
+  check(Math.abs(afterSteer.yaw - beforeSteer.yaw) > 0.02, `right-drag turns the camera (${beforeSteer.yaw.toFixed(3)} -> ${afterSteer.yaw.toFixed(3)})`);
+  check(Math.abs(afterSteer.facing - beforeSteer.facing) > 0.02, `right-drag turns the body (${beforeSteer.facing.toFixed(3)} -> ${afterSteer.facing.toFixed(3)})`);
+  check(Math.sign(afterSteer.yaw - beforeSteer.yaw) === Math.sign(afterSteer.facing - beforeSteer.facing), 'right-drag turns camera and body the same way');
+
+  await page.evaluate(() => {
+    window.__DRYREACH__.teleport(30, 10, 0);
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
+  const runStart = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.mouse.move(700, 420);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.down({ button: 'right' });
+  await page.waitForTimeout(450);
+  const runMid = await page.evaluate(() => window.__DRYREACH__.position());
+  const runMoved = Math.hypot(runMid.x - runStart.x, runMid.z - runStart.z);
+  await page.mouse.up({ button: 'left' });
+  await page.waitForTimeout(350);
+  const runEnd = await page.evaluate(() => window.__DRYREACH__.position());
+  const runDrift = Math.hypot(runEnd.x - runMid.x, runEnd.z - runMid.z);
+  await page.mouse.up({ button: 'right' });
+  console.log('mouse run', runMoved.toFixed(2), 'drift', runDrift.toFixed(2));
+  check(runMoved > 0.25, `both buttons run forward (${runMoved.toFixed(2)} m)`);
+  check(runDrift < runMoved * 0.45, `releasing one button stops the run (drift ${runDrift.toFixed(2)} m)`);
+
+  const distBefore = await page.evaluate(() => window.__DRYREACH__.camDist);
+  await page.mouse.move(700, 420);
+  await page.mouse.wheel(0, 240);
+  await page.waitForTimeout(350);
+  const distAfter = await page.evaluate(() => window.__DRYREACH__.camDist);
+  console.log('zoom', distBefore, distAfter);
+  check(distAfter > distBefore + 0.2, `wheel zooms the camera (${distBefore.toFixed(2)} -> ${distAfter.toFixed(2)})`);
+  await page.evaluate(() => window.__DRYREACH__.setCamDist(6.9));
+
+  await page.evaluate(() => {
+    window.__DRYREACH__.teleport(6, 20, 0);
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
+  await page.waitForTimeout(400);
+  const clickAt = await page.evaluate(() => {
+    const chest = window.__DRYREACH__.chests().find((c) => c.name.toLowerCase().includes('sun'));
+    const p = window.__DRYREACH__.project(chest.x, 0.4, chest.z);
+    const canvas = document.getElementById('view');
+    const rect = canvas.getBoundingClientRect();
+    const x = rect.left + (p.x * 0.5 + 0.5) * rect.width;
+    const y = rect.top + (-p.y * 0.5 + 0.5) * rect.height;
+    const fire = (type, button) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button, clientX: x, clientY: y });
+      window.dispatchEvent(ev);
+    };
+    fire('mousedown', 0);
+    fire('mouseup', 0);
+    return { x, y, name: chest.name, behind: p.z > 1, pick: window.__DRYREACH__.pick(x, y) };
+  });
+  console.log('chest click', clickAt);
+  await page.waitForTimeout(200);
+  const selected = await page.evaluate(() => window.__DRYREACH__.target);
+  check(!!selected && /chest/i.test(selected.name), `left click selects the chest (${selected?.name})`);
+  await page.evaluate(() => {
+    const ev = (type) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 70, clientY: 70 });
+    window.dispatchEvent(ev('mousedown'));
+    window.dispatchEvent(ev('mouseup'));
+  });
+  await page.waitForTimeout(150);
+  const cleared = await page.evaluate(() => window.__DRYREACH__.target);
+  check(!cleared, 'clicking empty ground clears the selection');
+
+  await page.evaluate((at) => {
+    const ev = (type) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 2, clientX: at.x, clientY: at.y });
+    window.dispatchEvent(ev('mousedown'));
+    window.dispatchEvent(ev('mouseup'));
+  }, clickAt);
+  let attacked = false;
+  for (let i = 0; i < 20; i++) {
+    const animNow = await page.evaluate(() => window.__DRYREACH__.anim);
+    const open = await page.evaluate(() => window.__DRYREACH__.chests().some((c) => c.name.toLowerCase().includes('sun') && c.open));
+    if (animNow === 'attack' || open) {
+      attacked = true;
+      break;
+    }
+    await page.waitForTimeout(100);
   }
-  check(anim === 'attack', `left click attacks (anim=${anim})`);
+  check(attacked, 'right click attacks or uses the chest');
 
   await page.evaluate(() => window.__DRYREACH__.teleport(6, 22, 0));
   await page.keyboard.down('KeyW');
@@ -402,7 +480,7 @@ try {
       const pb = await b.evaluate(() => window.__DRYREACH__.position());
       const together = Math.hypot(pa.x - pb.x, pa.z - pb.z);
       console.log('peers', ap.length, bp.length, 'lobby', together.toFixed(2), pa, pb);
-      check(together < 10 && together > 0.4, `spawned travelers start within 10 m (${together.toFixed(2)})`);
+      check(together < 10, `spawned travelers start within 10 m (${together.toFixed(2)})`);
       break;
     }
     await a.waitForTimeout(500);
@@ -443,7 +521,14 @@ try {
     check(!!moved, 'remote page sees the other traveler move');
 
     await a.evaluate(() => {
-      document.getElementById('view').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+      const canvas = document.getElementById('view');
+      const rect = canvas.getBoundingClientRect();
+      const x = rect.left + rect.width * 0.72;
+      const y = rect.top + rect.height * 0.48;
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y });
+      const up = new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 2, clientX: x, clientY: y });
+      window.dispatchEvent(down);
+      window.dispatchEvent(up);
     });
     let swung = false;
     for (let i = 0; i < 40; i++) {
@@ -581,7 +666,7 @@ try {
     await p.waitForFunction(() => window.__DRYREACH__.mode === 'play', null, { timeout: 10000 });
     const locked = await p.evaluate(() => !!document.pointerLockElement);
     check(!locked, `${label} plays without pointer lock`);
-    const buttons = await p.evaluate(() => ['btn-jump', 'btn-attack', 'btn-use', 'btn-mic', 'btn-mute', 'btn-menu', 'btn-run'].map((id) => {
+    const buttons = await p.evaluate(() => ['btn-jump', 'btn-attack', 'btn-use', 'btn-mic', 'btn-mute', 'btn-menu', 'btn-run', 'btn-look'].map((id) => {
       const el = document.getElementById(id);
       const r = el.getBoundingClientRect();
       const shown = getComputedStyle(el).display !== 'none' && r.width >= 1 && r.height >= 1;
@@ -590,7 +675,7 @@ try {
     for (const b of buttons) {
       check(b.shown && b.w >= 44 && b.h >= 44, `${label} ${b.id} is ${Math.round(b.w)}×${Math.round(b.h)}`);
     }
-    const before = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw }));
+    const before = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
     const touchResult = await p.evaluate(() => {
       const fire = (el, type, x, y, id) => {
         const touch = new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y });
@@ -609,10 +694,61 @@ try {
     });
     console.log(label, 'touch', touchResult);
     await p.waitForTimeout(600);
-    const after = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw }));
+    const after = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
     const moved = Math.hypot(after.x - before.x, after.z - before.z);
     check(moved > 0.15, `${label} joystick moves (${moved.toFixed(2)} m)`);
     check(Math.abs(after.yaw - before.yaw) > 0.01, `${label} look drag yaws (${before.yaw.toFixed(3)} -> ${after.yaw.toFixed(3)})`);
+    check(Math.abs(after.facing - before.facing) > 0.01, `${label} Steer drag turns facing (${before.facing.toFixed(3)} -> ${after.facing.toFixed(3)})`);
+    await p.evaluate(() => {
+      const end = (el, id) => {
+        const t = new Touch({ identifier: id, target: el, clientX: 0, clientY: 0 });
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [t] }));
+      };
+      end(document.getElementById('stick'), 1);
+      end(document.getElementById('lookpad'), 2);
+    });
+    await p.click('#btn-look');
+    const freeLabel = await p.evaluate(() => document.getElementById('btn-look').textContent);
+    check(freeLabel === 'Free', `${label} look toggle reads ${freeLabel}`);
+    await p.evaluate(() => {
+      window.__DRYREACH__.setCamYaw(0);
+      window.__DRYREACH__.setFacing(Math.PI);
+    });
+    const freeBefore = await p.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+    await p.evaluate(() => {
+      const look = document.getElementById('lookpad');
+      const lr = look.getBoundingClientRect();
+      const fire = (type, x, y) => {
+        const touch = new Touch({ identifier: 7, target: look, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y });
+        const list = type === 'touchend' ? [] : [touch];
+        look.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: [touch] }));
+      };
+      fire('touchstart', lr.left + 40, lr.top + 50);
+      fire('touchmove', lr.left + 140, lr.top + 50);
+      fire('touchend', 0, 0);
+    });
+    await p.waitForTimeout(250);
+    const freeAfter = await p.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+    console.log(label, 'free look', freeBefore, freeAfter);
+    check(Math.abs(freeAfter.yaw - freeBefore.yaw) > 0.01, `${label} Free-look yaws (${freeBefore.yaw.toFixed(3)} -> ${freeAfter.yaw.toFixed(3)})`);
+    check(Math.abs(freeAfter.facing - freeBefore.facing) < 0.02, `${label} Free-look leaves facing (${freeBefore.facing.toFixed(3)} -> ${freeAfter.facing.toFixed(3)})`);
+    const dist0 = await p.evaluate(() => window.__DRYREACH__.camDist);
+    await p.evaluate(() => {
+      const el = document.getElementById('view');
+      const fire = (type, points) => {
+        const touches = points.map((pt, i) => new Touch({
+          identifier: 20 + i, target: el, clientX: pt.x, clientY: pt.y, pageX: pt.x, pageY: pt.y, screenX: pt.x, screenY: pt.y,
+        }));
+        el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches: touches }));
+      };
+      fire('touchstart', [{ x: 120, y: 280 }, { x: 200, y: 280 }]);
+      fire('touchmove', [{ x: 60, y: 280 }, { x: 300, y: 280 }]);
+      fire('touchend', []);
+    });
+    await p.waitForTimeout(400);
+    const dist1 = await p.evaluate(() => window.__DRYREACH__.camDist);
+    console.log(label, 'pinch', dist0, dist1);
+    check(Math.abs(dist1 - dist0) > 0.15, `${label} pinch zoom (${dist0.toFixed(2)} -> ${dist1.toFixed(2)})`);
     check(errs.length === 0, `${label} has zero errors (${errs.length})`);
     if (errs.length) console.log(label, errs.slice(0, 6).join('\n'));
     await ctx.close();

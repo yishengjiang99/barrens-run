@@ -26,6 +26,9 @@ import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import organic
+
 FPS = 30
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MODEL_DIR = os.path.join(ROOT, "public", "models")
@@ -589,7 +592,9 @@ def export_glb(arm, mesh, path):
         export_lights=False,
         export_cameras=False,
         export_materials="EXPORT",
-        export_image_format="AUTO",
+        export_image_format="JPEG",
+        export_image_quality=82,
+        export_jpeg_quality=82,
         export_texcoords=True,
         export_normals=True,
         export_anim_slide_to_zero=False,
@@ -977,8 +982,12 @@ def humanoid_poses(extra_fn=None, walk_style=None, run_style=None):
     return {"idle": idle, "walk": walk, "run": run, "attack": attack, "hit": hit}
 
 
-def finish_character(name, arm, parts, rig, bob_bone, foot_bones, poses, frames):
-    mesh = join_parts(parts)
+def finish_character(name, arm, parts, rig, bob_bone, foot_bones, poses, frames, surface=None):
+    if surface:
+        mesh = organic.join_tagged(parts)
+        organic.finish_surface(mesh, arm, surface["palette"], surface["style"], surface["name"])
+    else:
+        mesh = join_parts(parts)
     bind(mesh, arm)
     actions = []
     for clip in ("idle", "walk", "run", "attack", "hit"):
@@ -1023,52 +1032,22 @@ def build_outrunner():
         parent="chest",
     ))
     arm = build_armature(bones)
-    mat = make_material("outrunner", {
-        "skin": (0.56, 0.36, 0.24),
-        "leather": (0.36, 0.20, 0.12),
-        "bone": (0.88, 0.80, 0.62),
-        "cloth": (0.62, 0.30, 0.16),
-        "wood": (0.45, 0.28, 0.14),
-        "dark": (0.10, 0.07, 0.06),
-        "hide": (0.48, 0.26, 0.14),
-        "metal": (0.72, 0.66, 0.52),
-        "horn": (0.30, 0.18, 0.12),
-        "quill": (0.22, 0.14, 0.10),
-        "scale": (0.40, 0.30, 0.18),
-        "belly": (0.70, 0.54, 0.36),
-    })
+    palette = {
+        "skin": (0.62, 0.40, 0.26),
+        "leather": (0.40, 0.22, 0.12),
+        "bone": (0.86, 0.76, 0.56),
+        "cloth": (0.64, 0.32, 0.16),
+        "wood": (0.48, 0.30, 0.14),
+        "dark": (0.12, 0.08, 0.06),
+        "hide": (0.50, 0.28, 0.14),
+        "metal": (0.72, 0.52, 0.28),
+        "horn": (0.34, 0.20, 0.12),
+        "eye": (0.16, 0.09, 0.06),
+        "catch": (0.96, 0.94, 0.88),
+    }
+    mat = organic.make_paint_material("outrunner")
     parts = []
-    add_humanoid_body(arm, p, mat, parts, "skin", "leather")
-    # Spear on the back, tip rising past the head.
-    tube_bone(arm, "spear", 0.025, 0.018, "wood", mat, parts, segs=5)
-    tip, _tail = bone_pair(arm, "spear")
-    head, tail = bone_pair(arm, "spear")
-    direction = tail - head
-    parts.append(add_cone("spear_tip", tail - direction.normalized() * 0.02, direction, 0.045, 0.22, "spear", "bone", mat, segs=5))
-    # Bone charms and a strap.
-    parts.append(add_sphere("charm", (0.0, -0.08, p["neck_z"] - 0.02), 0.045, "neck", "bone", mat, u=6, v=4))
-    parts.append(add_box("strap", (0.0, -0.1, p["chest_z"] + 0.06), (0.34, 0.04, 0.05), "chest", "hide", mat))
-    for side, sx in (("L", 1), ("R", -1)):
-        sh, _ = bone_pair(arm, f"shoulder.{side}")
-        parts.append(add_cone(
-            f"spike_{side}",
-            (sh.x, sh.y - 0.02, sh.z),
-            (sx * 0.25, -0.15, 0.85),
-            0.04,
-            0.22,
-            f"shoulder.{side}",
-            "bone",
-            mat,
-            segs=5,
-        ))
-    parts.append(add_box(
-        "kilt",
-        (0, -0.04, p["hip_z"] - 0.08),
-        (0.28, 0.16, 0.22),
-        "hips",
-        "cloth",
-        mat,
-    ))
+    organic.add_hunter(arm, p, mat, parts)
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("spear", "spear", "tail"),))
     add_humanoid_side(rig)
@@ -1101,6 +1080,7 @@ def build_outrunner():
         ["foot.L", "foot.R"],
         poses,
         {"idle": 48, "walk": 32, "run": 18, "attack": 18, "hit": 12},
+        surface={"palette": palette, "style": "hunter", "name": "outrunner"},
     )
 
 
@@ -1121,74 +1101,22 @@ def build_plainswalker():
         dict(name="cloak", head=(0.0, 0.16, p["neck_z"] - 0.04), tail=(0.0, 0.38, p["hip_z"] - 0.35), parent="chest"),
     ]
     arm = build_armature(bones)
-    mat = make_material("plainswalker", {
-        "skin": (0.62, 0.46, 0.32),
+    palette = {
+        "skin": (0.66, 0.48, 0.34),
         "leather": (0.42, 0.24, 0.14),
-        "bone": (0.84, 0.76, 0.58),
+        "bone": (0.84, 0.74, 0.52),
         "cloth": (0.55, 0.32, 0.16),
         "wood": (0.40, 0.24, 0.12),
         "dark": (0.16, 0.10, 0.08),
-        "hide": (0.66, 0.42, 0.18),
-        "horn": (0.28, 0.16, 0.10),
-        "metal": (0.50, 0.42, 0.30),
-        "quill": (0.24, 0.14, 0.10),
-        "scale": (0.48, 0.36, 0.22),
-        "belly": (0.74, 0.60, 0.42),
-    })
+        "hide": (0.62, 0.38, 0.18),
+        "horn": (0.42, 0.28, 0.16),
+        "metal": (0.55, 0.48, 0.32),
+        "eye": (0.12, 0.08, 0.06),
+        "catch": (0.96, 0.94, 0.88),
+    }
+    mat = organic.make_paint_material("plainswalker")
     parts = []
-    add_humanoid_body(arm, p, mat, parts, "skin", "leather")
-    # Heavy shoulder caps.
-    for side, sx in (("L", 1.0), ("R", -1.0)):
-        parts.append(add_sphere(
-            f"pad_{side}",
-            (sx * p["shoulder_x"], 0.0, p["shoulder_z"]),
-            0.18,
-            f"shoulder.{side}",
-            "hide",
-            mat,
-            scale=(1.3, 0.8, 0.7),
-            u=7,
-            v=5,
-        ))
-        # Curved horn: spheres along an arc, rigid on the horn bone.
-        for i in range(5):
-            t = i / 4.0
-            ang = 0.2 + t * 1.15
-            x = sx * (0.08 + math.sin(ang) * 0.34)
-            z = p["head_z"] + 0.04 + t * 0.34
-            y = 0.02 + t * 0.05
-            rad = 0.055 * (1.0 - t * 0.62)
-            parts.append(add_sphere(f"horn_{side}_{i}", (x, y, z), rad, f"horn.{side}", "horn", mat, u=6, v=4))
-    # Hide cloak, a bent sheet weighted to the cloak bone.
-    bm = bmesh.new()
-    xs, zs = 6, 8
-    verts = []
-    top = p["neck_z"] - 0.02
-    for j in range(zs):
-        v = j / (zs - 1)
-        for i in range(xs):
-            u = i / (xs - 1)
-            x = (u - 0.5) * (0.85 + v * 0.45)
-            y = 0.18 + v * 0.28
-            z = top - v * 1.25
-            y += (z - top) ** 2 * 0.02
-            verts.append(bm.verts.new((x, y, z)))
-    for j in range(zs - 1):
-        for i in range(xs - 1):
-            a = verts[j * xs + i]
-            b = verts[j * xs + i + 1]
-            c = verts[(j + 1) * xs + i + 1]
-            d = verts[(j + 1) * xs + i]
-            bm.faces.new((a, b, c, d))
-    parts.append(new_object("cloak", bm, "cloak", "hide", mat))
-    parts.append(add_box(
-        "hide_skirt",
-        (0, 0.02, p["hip_z"] - 0.02),
-        (0.55, 0.32, 0.28),
-        "hips",
-        "hide",
-        mat,
-    ))
+    organic.add_highland(arm, p, mat, parts)
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("cloak", "cloak", "tail"), ("horn.L", "horn.L", "tail"), ("horn.R", "horn.R", "tail")))
     add_humanoid_side(rig)
@@ -1229,6 +1157,7 @@ def build_plainswalker():
         ["foot.L", "foot.R"],
         poses,
         {"idle": 48, "walk": 36, "run": 22, "attack": 20, "hit": 14},
+        surface={"palette": palette, "style": "horned", "name": "plainswalker"},
     )
 
 
@@ -1250,35 +1179,23 @@ def build_bristle():
         parent="spine",
     ))
     arm = build_armature(bones)
-    mat = make_material("bristle", {
-        "skin": (0.64, 0.48, 0.40),
-        "leather": (0.48, 0.30, 0.20),
-        "bone": (0.82, 0.74, 0.58),
-        "cloth": (0.50, 0.28, 0.18),
-        "wood": (0.46, 0.30, 0.16),
+    palette = {
+        "skin": (0.68, 0.5, 0.4),
+        "leather": (0.46, 0.28, 0.16),
+        "bone": (0.84, 0.74, 0.56),
+        "cloth": (0.5, 0.28, 0.16),
+        "wood": (0.5, 0.32, 0.16),
         "dark": (0.14, 0.09, 0.08),
-        "hide": (0.55, 0.34, 0.20),
-        "horn": (0.32, 0.20, 0.14),
-        "quill": (0.18, 0.11, 0.09),
-        "metal": (0.45, 0.38, 0.28),
-        "scale": (0.50, 0.36, 0.28),
-        "belly": (0.72, 0.58, 0.46),
-    })
+        "hide": (0.58, 0.34, 0.18),
+        "horn": (0.36, 0.22, 0.14),
+        "quill": (0.32, 0.2, 0.12),
+        "metal": (0.5, 0.42, 0.28),
+        "eye": (0.1, 0.06, 0.05),
+        "catch": (0.96, 0.93, 0.86),
+    }
+    mat = organic.make_paint_material("bristle")
     parts = []
-    add_humanoid_body(arm, p, mat, parts, "skin", "leather")
-    # Quill ridge.
-    for i in range(8):
-        t = i / 7.0
-        origin = (0.0, 0.10 + t * 0.08, p["hip_z"] + 0.08 + t * (p["head_z"] - p["hip_z"]))
-        direction = (0.0, 0.55, 0.85 - t * 0.3)
-        length = 0.18 + (0.16 if 2 <= i <= 5 else 0.0)
-        parts.append(add_cone(f"quill_{i}", origin, direction, 0.035, length, "quill", "quill", mat, segs=5))
-    # Club held in the right hand, weighted to that hand so the swing carries it.
-    hand_head, hand_tail = bone_pair(arm, "hand.R")
-    club_dir = Vector((0.05, -1.0, -0.25)).normalized()
-    handle_end = hand_tail + club_dir * 0.48
-    parts.append(add_tube("club_handle", hand_tail, handle_end, 0.035, 0.04, "hand.R", "wood", mat, segs=5))
-    parts.append(add_sphere("club_head", handle_end + club_dir * 0.08, 0.09, "hand.R", "wood", mat, scale=(1.0, 1.15, 1.0), u=7, v=5))
+    organic.add_brawler(arm, p, mat, parts)
     rig = RigAnim(arm)
     calibrate_humanoid(rig, extras=(("quill", "quill", "tail"),))
     add_humanoid_side(rig)
@@ -1317,6 +1234,7 @@ def build_bristle():
         ["foot.L", "foot.R"],
         poses,
         {"idle": 40, "walk": 26, "run": 14, "attack": 16, "hit": 12},
+        surface={"palette": palette, "style": "tusker", "name": "bristle"},
     )
 
 
@@ -1577,11 +1495,18 @@ def build_strider():
 def main():
     os.makedirs(MODEL_DIR, exist_ok=True)
     os.makedirs(BLEND_DIR, exist_ok=True)
-    build_outrunner()
-    build_plainswalker()
-    build_bristle()
-    build_strider()
-    log("all four characters exported")
+    builders = (
+        ("outrunner", build_outrunner),
+        ("plainswalker", build_plainswalker),
+        ("bristle", build_bristle),
+        ("strider", build_strider),
+    )
+    wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    for name, fn in builders:
+        if wanted and name not in wanted:
+            continue
+        fn()
+    log("characters exported")
 
 
 if __name__ == "__main__":

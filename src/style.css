@@ -217,17 +217,51 @@ h1 {
 #prompt { bottom: 28px; }
 #toast { bottom: 78px; max-width: min(520px, 90vw); text-align: center; }
 
-#mute {
+#audio-controls {
   position: fixed;
   top: 16px;
   right: 16px;
-  z-index: 5;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+#mute, #mic {
+  position: relative;
+  z-index: 31;
   width: 48px;
   height: 48px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 50%;
   pointer-events: auto;
 }
+#mic { letter-spacing: 0.04em; font-size: 13px; }
 #mute[aria-pressed="true"] { opacity: 0.55; }
+#mic[aria-pressed="true"] {
+  background: linear-gradient(#e6c27a, #a56a28);
+  color: #2a100c;
+}
+#mic.speaking { box-shadow: 0 0 0 3px rgba(230, 194, 122, 0.9); }
+#mic.denied { opacity: 0.55; }
+#mic-live {
+  color: #e6c27a;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+#mic-note {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  z-index: 5;
+  margin: 0;
+  max-width: 220px;
+  text-align: right;
+  color: #eadcc4;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+}
 
 #names { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
 .nameplate {
@@ -238,6 +272,17 @@ h1 {
   font-size: 14px;
   letter-spacing: 0.04em;
   white-space: nowrap;
+}
+.nameplate.speaking::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #e6c27a;
+  box-shadow: 0 0 6px #e6c27a;
+  vertical-align: middle;
 }
 
 #touch { display: none; position: fixed; inset: 0; z-index: 4; pointer-events: none; }

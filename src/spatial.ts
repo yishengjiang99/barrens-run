@@ -4,6 +4,10 @@ export const MAX_ITD_SEC = 0.0008;
 export const NEAR_DIST = 3;
 export const MAX_DIST = 60;
 export const SILENT_DIST = 65;
+/** Voice stays full beside you and is gone once someone is across the camp. */
+export const VOICE_NEAR_DIST = 4;
+export const VOICE_FAR_DIST = 38;
+export const VOICE_SILENT_DIST = 45;
 const NEAR_CUTOFF = 18000;
 const FAR_CUTOFF = 1600;
 
@@ -44,9 +48,17 @@ export function distanceGain(distance: number): number {
   return (NEAR_DIST / distance) * tail;
 }
 
-function airCutoff(distance: number): number {
-  const t = smoothstep(NEAR_DIST, MAX_DIST, distance);
+function airCutoff(distance: number, near: number, far: number): number {
+  const t = smoothstep(near, far, distance);
   return NEAR_CUTOFF + (FAR_CUTOFF - NEAR_CUTOFF) * t;
+}
+
+/** Full inside 4 m, fading through 38 m, silent past 45 m. */
+export function voiceDistanceGain(distance: number): number {
+  if (distance <= VOICE_NEAR_DIST) return 1;
+  if (distance >= VOICE_SILENT_DIST) return 0;
+  const tail = 1 - smoothstep(VOICE_FAR_DIST, VOICE_SILENT_DIST, distance);
+  return (VOICE_NEAR_DIST / distance) * tail;
 }
 
 /**
@@ -54,7 +66,14 @@ function airCutoff(distance: number): number {
  * A source on the left (pan < 0) delays the right ear so the left stream arrives first.
  * A source on the right (pan > 0) delays the left ear so the right stream arrives first.
  */
-export function computeSpatialParams(listenerPos: Vec3, cameraRight: Vec3, sourcePos: Vec3): SpatialParams {
+function mix(
+  listenerPos: Vec3,
+  cameraRight: Vec3,
+  sourcePos: Vec3,
+  gain: number,
+  near: number,
+  far: number,
+): SpatialParams {
   const dx = sourcePos.x - listenerPos.x;
   const dy = sourcePos.y - listenerPos.y;
   const dz = sourcePos.z - listenerPos.z;
@@ -74,7 +93,6 @@ export function computeSpatialParams(listenerPos: Vec3, cameraRight: Vec3, sourc
   const farEarGain = 1 - 0.35 * absPan;
   const leftIld = pan > 0 ? farEarGain : nearEarGain;
   const rightIld = pan < 0 ? farEarGain : nearEarGain;
-  const gain = distanceGain(distance);
   return {
     distance,
     gain,
@@ -83,6 +101,23 @@ export function computeSpatialParams(listenerPos: Vec3, cameraRight: Vec3, sourc
     rightDelaySec,
     leftGain: gain * leftIld,
     rightGain: gain * rightIld,
-    lowpassHz: airCutoff(distance),
+    lowpassHz: airCutoff(distance, near, far),
   };
+}
+
+export function computeSpatialParams(listenerPos: Vec3, cameraRight: Vec3, sourcePos: Vec3): SpatialParams {
+  const dx = sourcePos.x - listenerPos.x;
+  const dy = sourcePos.y - listenerPos.y;
+  const dz = sourcePos.z - listenerPos.z;
+  const distance = Math.hypot(dx, dy, dz);
+  return mix(listenerPos, cameraRight, sourcePos, distanceGain(distance), NEAR_DIST, MAX_DIST);
+}
+
+/** Same ears as the effects bus, with the shorter proximity window. */
+export function computeVoiceSpatialParams(listenerPos: Vec3, cameraRight: Vec3, sourcePos: Vec3): SpatialParams {
+  const dx = sourcePos.x - listenerPos.x;
+  const dy = sourcePos.y - listenerPos.y;
+  const dz = sourcePos.z - listenerPos.z;
+  const distance = Math.hypot(dx, dy, dz);
+  return mix(listenerPos, cameraRight, sourcePos, voiceDistanceGain(distance), VOICE_NEAR_DIST, VOICE_FAR_DIST);
 }

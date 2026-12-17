@@ -121,11 +121,20 @@ export class RoomClient {
   /** The host refused us because the room already holds ROOM_CAPACITY players. */
   onRoomFull: (room: string) => void = () => {};
   onCensus: (count: number, capacity: number) => void = () => {};
+  /** Fired when the PeerJS peer exists, including before the broker accepts the id. */
+  onPeerReady: (peer: Peer) => void = () => {};
+  onPeerGone: () => void = () => {};
+  /** A data channel to this peer is open. */
+  onLink: (id: string) => void = () => {};
 
   get linkCount(): number {
     let n = 0;
     for (const conn of this.links.values()) if (conn.open) n++;
     return n;
+  }
+
+  linkIds(): string[] {
+    return [...this.links.keys()];
   }
 
   setProfile(characterId: CharId, name: string): void {
@@ -206,10 +215,12 @@ export class RoomClient {
     const peer = new Peer(id, BROKER);
     this.peer = peer;
     this.myId = id;
+    this.onPeerReady(peer);
     let settled = false;
     peer.on('open', () => {
       settled = true;
       this.myId = id;
+      this.onPeerReady(peer);
       this.setRole('host');
       this.known.set(id, { characterId: this.characterId, name: this.displayName });
       this.noteOccupants(this.known.size);
@@ -239,8 +250,10 @@ export class RoomClient {
     const peer = new Peer(id, BROKER);
     this.peer = peer;
     this.myId = id;
+    this.onPeerReady(peer);
     peer.on('open', () => {
       this.myId = peer.id;
+      this.onPeerReady(peer);
       this.setRole('member');
       this.known.set(this.myId, { characterId: this.characterId, name: this.displayName });
       const host = peer.connect(hostId(room), { reliable: true });
@@ -269,6 +282,7 @@ export class RoomClient {
     const peer = this.peer;
     this.peer = null;
     this.links.clear();
+    this.onPeerGone();
     if (peer && !peer.destroyed) peer.destroy();
   }
 
@@ -348,6 +362,7 @@ export class RoomClient {
       };
       conn.send(hello);
       if (this.role === 'host') this.sendRoster(conn);
+      this.onLink(pid);
     });
     conn.on('data', (raw: unknown) => this.onData(raw));
     conn.on('close', () => {

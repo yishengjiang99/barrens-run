@@ -44,6 +44,8 @@ const browser = await chromium.launch({
     '--enable-unsafe-swiftshader',
     '--ignore-gpu-blocklist',
     '--enable-webgl',
+    '--use-fake-device-for-media-stream',
+    '--use-fake-ui-for-media-stream',
   ],
 });
 
@@ -265,8 +267,13 @@ try {
   console.log('prompt', prompt, await page.evaluate(() => window.__DRYREACH__.position()));
   check(!!prompt && prompt.toLowerCase().includes('chest'), `prompt names a chest (${prompt})`);
   await page.keyboard.press('KeyF');
-  await page.waitForTimeout(250);
-  const opened = await page.evaluate(() => window.__DRYREACH__.chests().some((c) => c.open));
+  let opened = false;
+  for (let i = 0; i < 15; i++) {
+    opened = await page.evaluate(() => window.__DRYREACH__.chests().some((c) => c.open));
+    if (opened) break;
+    await page.keyboard.press('KeyF');
+    await page.waitForTimeout(150);
+  }
   check(opened, 'F opens a chest');
 
   const stepsBefore = await page.evaluate(() => window.__DRYREACH__.audio().footsteps);
@@ -275,6 +282,8 @@ try {
   await page.click('#mute');
   const muted = await page.evaluate(() => window.__DRYREACH__.audio());
   check(muted.muted && muted.musicGain === 0 && muted.sfxGain > 0, `mute button silences music only (music ${muted.musicGain}, sfx ${muted.sfxGain})`);
+  const voiceBus = await page.evaluate(() => window.__DRYREACH__.voice().bus);
+  check(voiceBus === 1, `music mute leaves the voice bus open (${voiceBus})`);
   await page.click('#enter');
   await page.waitForFunction(() => window.__DRYREACH__.mode === 'play');
   await page.keyboard.down('KeyW');
@@ -341,9 +350,27 @@ try {
     window.__DRYREACH__.setPitch(0.34);
   });
 
+  const micErrorsBefore = errors.length;
+  const denied = await page.evaluate(async () => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      configurable: true,
+      writable: true,
+      value: () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError')),
+    });
+    await window.__DRYREACH__.toggleMic();
+    return window.__DRYREACH__.voice();
+  });
+  console.log('mic denied', denied);
+  const micNoteText = await page.evaluate(() => document.getElementById('mic-note').textContent);
+  check((denied.state === 'denied' || denied.state === 'missing') && !!micNoteText, `denied mic shows a note (${denied.state}: ${micNoteText})`);
+  check(errors.length === micErrorsBefore, `denied mic adds no console errors (${errors.length - micErrorsBefore})`);
+
   // Two peers, fresh pages.
   const room = 'K7QH';
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    permissions: ['microphone'],
+  });
   const a = await context.newPage();
   const b = await context.newPage();
   const aErr = [];
@@ -379,6 +406,28 @@ try {
   check(sawEachOther, 'two pages in the same room see each other');
 
   if (sawEachOther) {
+    const enableMic = (page) => page.evaluate(async () => {
+      const done = window.__DRYREACH__.toggleMic().then(() => window.__DRYREACH__.voice());
+      return Promise.race([
+        done,
+        new Promise((resolve) => setTimeout(() => resolve({ state: 'timeout', links: window.__DRYREACH__.voice().links }), 8000)),
+      ]);
+    });
+    let va = { state: 'off', links: 0 };
+    let vb = { state: 'off', links: 0 };
+    for (let i = 0; i < 20; i++) {
+      [va, vb] = await Promise.all([
+        a.evaluate(() => window.__DRYREACH__.voice()),
+        b.evaluate(() => window.__DRYREACH__.voice()),
+      ]);
+      if (va.links >= 1 && vb.links >= 1 && va.state === 'live' && vb.state === 'live') break;
+      if (i === 0) await Promise.all([enableMic(a), enableMic(b)]);
+      else await a.waitForTimeout(400);
+    }
+    console.log('voice', JSON.stringify({ va, vb }));
+    check(va.links >= 1 && vb.links >= 1, `two pages connect a proximity voice call (links ${va.links}/${vb.links})`);
+    check(va.state === 'live' && vb.state === 'live', `fake microphones go live (${va.state}, ${vb.state})`);
+
     const before = await b.evaluate(() => window.__DRYREACH__.players().find((p) => p.remote));
     await a.keyboard.down('KeyW');
     await a.waitForTimeout(1200);

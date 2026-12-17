@@ -64,7 +64,7 @@
         </p>
         <p id="boot-status">Shaping the four bodies…</p>
         <button id="enter" class="enter" type="button" disabled>Enter the grass</button>
-        <p class="hint">WASD runs · Shift sprints · mouse looks · click strikes · F uses</p>
+        <p class="hint">WASD runs · Shift sprints · V talks · mouse looks · click strikes · F uses</p>
       </div>
     </div>
 
@@ -75,7 +75,12 @@
       <div id="toast" hidden></div>
     </div>
 
-    <button id="mute" type="button" aria-label="Mute music" aria-pressed="false" title="Mute music">♫</button>
+    <div id="audio-controls">
+      <button id="mic" type="button" aria-label="Toggle proximity microphone" aria-pressed="false" title="Proximity voice (V)">Mic</button>
+      <button id="mute" type="button" aria-label="Mute music" aria-pressed="false" title="Mute music">♫</button>
+      <span id="mic-live" hidden>Speaking</span>
+    </div>
+    <p id="mic-note" hidden></p>
     <div id="names"></div>
 
     <div id="touch" aria-hidden="true">

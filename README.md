@@ -11,6 +11,7 @@ Live site (after the GitHub Pages workflow runs on `main`): <https://yishengjian
 - **Mouse X** yaws the chase camera. **Mouse Y** pitches it, clamped so the camera cannot flip over.
 - The body turns smoothly toward the move direction. Hold the **right mouse button** to look around without turning the body.
 - **Left mouse** attacks. **Shift** sprints: the same `run` clip, played faster, at a quicker ground speed. **Space** is a short hop (no double jump).
+- **V** or the **Mic** button shares your microphone with people standing near you. The button is at least 44×44 px. Music mute does not silence voice.
 - **F** uses a camp object or chest within 2.5 m: the camp banner, the hide drum, the water sack, and three chests. A prompt shows the object’s name when you are close enough.
 - **Esc** releases the mouse and opens the menu. **M** or the speaker button mutes the music only. Footsteps and other effects keep playing.
 - Touch: the left stick moves, a drag on the right looks, and the Jump / Use / Strike buttons are at least 44×44 px.
@@ -55,6 +56,15 @@ Signaling uses the public PeerJS broker (`0.peerjs.com`, TLS, port 443).
 - If the id is taken, the joiner opens a random id `drm` + room + 6 characters and connects to the host.
 - The host relays a roster (`hello` carries id, character, and name). The joiner then dials every other peer, so the room becomes a full WebRTC mesh. Snapshots are sent on those data channels, not through the broker.
 - Your own body is client-authoritative. About 15 times a second you send `id`, `characterId`, `name`, `position`, `yaw`, `anim`, `animTime`, and `attacking`.
+- The same mesh carries proximity voice. The peer with the lower id calls the other with `peer.call`. Until you turn the mic on, that call is answered with a silent stream, so you can already hear anyone nearby. Enabling the mic replaces the outgoing track. A closed peer drops the call and its audio nodes.
+
+## Proximity voice
+
+Voice is off until you ask for it. **V** or **Mic** calls `getUserMedia` with echo cancellation, noise suppression, and auto gain. Joining the grass never opens a permission prompt, and someone without a microphone can still hear the people next to them. Turning the mic off sets `track.enabled` to false. A denied or missing microphone shows a short note and does not throw.
+
+Each remote voice goes through its own graph, not the music mute: distance lowpass, then a left and a right delay and gain, then a stereo merger. The mix is `computeVoiceSpatialParams`. You are at full volume within 4 m. Level falls off through 38 m and is silent past 45 m. A speaker on your left delays the right ear (and the other way around), and the far ear is a little quieter. The level is eased with `setTargetAtTime` so walking past someone does not click. A small mark lights on your mic button and beside a nameplate while that voice is actually making sound.
+
+Chromium only feeds a `MediaStream` into WebAudio if the stream is also attached to an `<audio>` element. Those elements are muted, so you hear the spatialized bus and not a second dry copy.
 - Everyone else is drawn by interpolating the last two snapshots. Their `AnimationMixer` is driven only by `anim` and `animTime` from those snapshots.
 - A closed link is retried a few times. A peer who stops sending is removed within 3 seconds. Refreshing one page does not tear down the others; the old id drops out and the new page joins again.
 

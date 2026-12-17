@@ -10,6 +10,7 @@ import {
 import { SavannaAudio, type SfxId } from './audio';
 import { Input } from './input';
 import { RoomClient, type SfxEvent, type Snapshot } from './net';
+import { ProximityVoice } from './voice';
 import { FIRST_PUBLIC_ROOM, ROOM_CAPACITY, clientRoomAfterFull } from './rooms';
 import { computeSpatialParams } from './spatial';
 import { CAMP, HOLE, MESAS, SPAWN, resolveCollision, smoothstep, terrainHeight } from './terrain';
@@ -29,6 +30,9 @@ const roomLabel = document.getElementById('room-label') as HTMLDivElement;
 const promptEl = document.getElementById('prompt') as HTMLDivElement;
 const toastEl = document.getElementById('toast') as HTMLDivElement;
 const muteBtn = document.getElementById('mute') as HTMLButtonElement;
+const micBtn = document.getElementById('mic') as HTMLButtonElement;
+const micNote = document.getElementById('mic-note') as HTMLParagraphElement;
+const micLive = document.getElementById('mic-live') as HTMLSpanElement;
 const namesEl = document.getElementById('names') as HTMLDivElement;
 const mapEl = document.getElementById('map') as HTMLCanvasElement;
 const NAME_KEY = 'dryreach-name';
@@ -65,6 +69,7 @@ const world: WorldHandles = buildWorld(scene, sun);
 const input = new Input(canvas);
 const audio = new SavannaAudio();
 const net = new RoomClient();
+const voice = new ProximityVoice(audio, () => net.linkIds());
 
 const player = {
   x: SPAWN.x,
@@ -143,7 +148,13 @@ net.onSnap = (snap) => {
   if (body.snaps.length > 24) body.snaps.shift();
   body.last = performance.now();
 };
-net.onLeave = (id) => removeRemote(id);
+net.onLeave = (id) => {
+  removeRemote(id);
+  voice.dropPeer(id);
+};
+net.onPeerReady = (peer) => voice.attachPeer(peer, net.myId);
+net.onPeerGone = () => voice.detachPeer();
+net.onLink = (id) => voice.notePeer(id);
 net.onRole = () => updateRoomLabel();
 net.onCensus = () => updateRoomLabel();
 net.onRoomFull = (room) => {
@@ -625,10 +636,11 @@ function drawMap(): void {
 
 function updateNames(): void {
   const nodes = [...namesEl.querySelectorAll<HTMLDivElement>('.nameplate')];
-  const rows: { name: string; x: number; y: number; z: number }[] = [];
+  const rows: { name: string; speaking: boolean; x: number; y: number; z: number }[] = [];
   if (visual && !menuOpen) {
     rows.push({
       name: displayName,
+      speaking: voice.snapshot().speaking,
       x: player.x,
       y: player.y + visual.height + 0.28,
       z: player.z,
@@ -636,6 +648,7 @@ function updateNames(): void {
     for (const body of remotes.values()) {
       rows.push({
         name: body.name,
+        speaking: voice.remoteSpeaking(body.id),
         x: body.group.position.x,
         y: body.group.position.y + body.visual.height + 0.28,
         z: body.group.position.z,
@@ -663,6 +676,7 @@ function updateNames(): void {
     }
     el.hidden = false;
     el.textContent = row.name;
+    el.classList.toggle('speaking', row.speaking);
     el.style.left = `${(projected.x * 0.5 + 0.5) * w}px`;
     el.style.top = `${(-projected.y * 0.5 + 0.5) * h}px`;
   });
@@ -720,6 +734,16 @@ function renderGame(): void {
   drawCalls = renderer.info.render.calls;
   drawMap();
   updateNames();
+}
+
+function syncMic(): void {
+  const snap = voice.snapshot();
+  micBtn.setAttribute('aria-pressed', snap.state === 'live' ? 'true' : 'false');
+  micBtn.classList.toggle('speaking', snap.speaking);
+  micBtn.classList.toggle('denied', snap.state === 'denied' || snap.state === 'missing');
+  micLive.hidden = !snap.speaking;
+  micNote.hidden = !snap.note;
+  micNote.textContent = snap.note ?? '';
 }
 
 function openMenu(): void {
@@ -840,6 +864,8 @@ const debug = {
   get room() { return connectedRoom; },
   get netRole() { return net.role; },
   get occupants() { return net.occupants; },
+  voice: () => voice.snapshot(),
+  toggleMic: () => voice.toggle().then(() => syncMic()),
   animState: () => {
     const clip = visual?.current ?? 'idle';
     const action = visual?.actions[clip];
@@ -937,6 +963,9 @@ muteBtn.addEventListener('click', () => {
   muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
   muteBtn.textContent = audio.muted ? '♪' : '♫';
 });
+micBtn.addEventListener('click', () => {
+  void voice.toggle().then(() => syncMic()).catch(() => syncMic());
+});
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started && !menuOpen) {
     e.preventDefault();
@@ -944,6 +973,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.target instanceof HTMLInputElement) return;
+  if (e.code === 'KeyV' && !e.repeat) {
+    void voice.toggle().then(() => syncMic()).catch(() => syncMic());
+  }
   if (e.code === 'KeyM' && !e.repeat) {
     audio.unlock();
     audio.toggleMute();
@@ -977,6 +1009,16 @@ function frame(now: number): void {
   if (rigs && started) {
     if (!menuOpen) updatePlayer(dt);
     updateRemotes();
+    const heard = new Map<string, { x: number; y: number; z: number }>();
+    for (const body of remotes.values()) {
+      heard.set(body.id, {
+        x: body.group.position.x,
+        y: body.group.position.y + body.visual.height * 0.7,
+        z: body.group.position.z,
+      });
+    }
+    audio.updateVoices(heard);
+    syncMic();
     audio.tick();
     sendAcc += dt;
     if (sendAcc >= 1 / 15) {

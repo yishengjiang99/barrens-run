@@ -389,6 +389,23 @@ try {
   check(!restored.muted && restored.soundtrack === 'track' && restored.musicGain > 0 && restored.musicGain < 0.5 && restored.sfxGain > 0, `unmute brings only the score back (gain ${restored.musicGain})`);
 
   check(errors.length === playErrorsAtEnter || errors.length === 0, `gameplay adds no console errors (total ${errors.length})`);
+  const zoneSpots = [
+    [0, 0, 'Four-Roads Crossing'],
+    [-146, 16, 'Bristle Camp'],
+    [78, -138, 'Red Mesa Overlook'],
+    [112, -56, 'Sunstone Ruins'],
+    [122, 96, 'Bone Flats'],
+    [24, 162, 'Drybed Oasis'],
+  ];
+  for (const [x, z, name] of zoneSpots) {
+    const got = await page.evaluate(({ x, z }) => {
+      window.__DRYREACH__.teleport(x, z, 0);
+      const zone = window.__DRYREACH__.zone();
+      const weights = window.__DRYREACH__.zoneWeights();
+      return { name: zone && zone.name, weights: weights.map((w) => w.id).length };
+    }, { x, z });
+    check(got.name === name && got.weights === 6, `zone ${name} (${got.name})`);
+  }
   if (errors.length) console.log('errors so far', errors.slice(0, 12).join('\n'));
 
   await page.evaluate(() => window.__DRYREACH__.teleport(-118, 0, Math.PI / 2));

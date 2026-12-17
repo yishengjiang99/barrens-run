@@ -459,6 +459,28 @@ export class SavannaAudio {
     else this.playSynth('interact_water', computeSpatialParams(this.listener, this.hearRight, this.listener), 0.5);
   }
 
+  /** Sunstone chime. Stays on the effects bus, so muting music leaves it. */
+  chime(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfx) return;
+    const time = this.ctx.currentTime;
+    const notes = [392, 494, 587];
+    notes.forEach((freq, i) => {
+      const o = this.ctx!.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = freq;
+      const g = this.ctx!.createGain();
+      const start = time + i * 0.16;
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(0.08, start + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 0.9);
+      o.connect(g);
+      g.connect(this.sfx);
+      o.start(start);
+      o.stop(start + 0.95);
+    });
+  }
+
   private async preload(): Promise<void> {
     if (!this.ctx || this.preloadStarted) return;
     this.preloadStarted = true;

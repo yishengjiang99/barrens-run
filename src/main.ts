@@ -14,6 +14,7 @@ import { ProximityVoice } from './voice';
 import { FIRST_PUBLIC_ROOM, ROOM_CAPACITY, clientRoomAfterFull } from './rooms';
 import { computeSpatialParams } from './spatial';
 import { CAMP, HOLE, MESAS, lobbySlot, lobbySpawn, resolveCollision, smoothstep, terrainHeight } from './terrain';
+import { OASIS_BRIDGE, OVERLOOK_PLATEAU, ZONES, dominantZone, zoneWeights } from './zones';
 import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -479,7 +480,7 @@ function pickFromObject(hit: THREE.Intersection): Selection | null {
     return {
       kind: pickKind,
       id: `${pickKind}-${hit.instanceId}`,
-      name: pickKind === 'bird' ? 'Plains bird' : 'Grazer',
+      name: pickKind === 'bird' ? (hit.instanceId >= 5 ? 'Vulture' : 'Plains bird') : 'Grazer',
       x: p.x,
       y: p.y,
       z: p.z,
@@ -632,6 +633,18 @@ function useProp(prop: PropState): void {
   } else if (prop.kind === 'banner') {
     emitSfx('interact_banner', prop.x, terrainHeight(prop.x, prop.z) + 1.4, prop.z);
     showToast('The camp banner snaps in the hot wind.');
+  } else if (prop.kind === 'pot') {
+    emitSfx('interact_drum', prop.x, terrainHeight(prop.x, prop.z) + 0.4, prop.z);
+    showToast('The cook-pot rings. Thorn pepper and smoke.');
+  } else if (prop.kind === 'brazier') {
+    const first = !prop.lit;
+    prop.lit = true;
+    prop.pulse = 1;
+    emitSfx('interact_drum', prop.x, terrainHeight(prop.x, prop.z) + 0.6, prop.z);
+    showToast(first ? 'The signal brazier catches.' : 'The signal brazier flares. Smoke climbs off the red rock.');
+  } else if (prop.kind === 'chime') {
+    audio.chime();
+    showToast('The sunstone chime answers with a long, dry note.');
   } else {
     emitSfx('interact_water', prop.x, terrainHeight(prop.x, prop.z) + 0.4, prop.z);
     showToast('You drink. The water is warm and mineral.');
@@ -791,6 +804,32 @@ function updateRoomLabel(): void {
   if (menuOpen) roomCodeEl.textContent = label;
 }
 
+const regionEl = document.getElementById('region') as HTMLDivElement;
+const regionNameEl = document.getElementById('region-name') as HTMLHeadingElement;
+let regionShown = '';
+let regionLeft = true;
+
+function showRegion(name: string): void {
+  regionNameEl.textContent = name;
+  regionEl.hidden = false;
+  regionEl.classList.remove('show');
+  void regionEl.offsetWidth;
+  regionEl.classList.add('show');
+}
+
+function updateRegion(): void {
+  const zone = dominantZone(player.x, player.z);
+  if (!zone || zone.weight < 0.28) {
+    if (regionShown) regionLeft = true;
+    return;
+  }
+  if (zone.weight >= 0.58 && (zone.id !== regionShown || regionLeft)) {
+    regionShown = zone.id;
+    regionLeft = false;
+    showRegion(zone.name);
+  }
+}
+
 function drawMap(): void {
   const ctx = mapEl.getContext('2d');
   if (!ctx) return;
@@ -808,26 +847,65 @@ function drawMap(): void {
     const b = to(mesa.maxX, mesa.maxZ);
     ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
   }
-  ctx.strokeStyle = 'rgba(196, 160, 106, 0.7)';
+  const plateauA = to(OVERLOOK_PLATEAU.minX, OVERLOOK_PLATEAU.minZ);
+  const plateauB = to(OVERLOOK_PLATEAU.maxX, OVERLOOK_PLATEAU.maxZ);
+  ctx.fillStyle = 'rgba(210, 120, 78, 0.95)';
+  ctx.fillRect(plateauA.x, plateauA.y, plateauB.x - plateauA.x, plateauB.y - plateauA.y);
+  ctx.strokeStyle = 'rgba(120, 150, 130, 0.85)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  const roadV = to(0, -70);
-  const roadV2 = to(0, 60);
+  for (let i = 0; i <= 28; i++) {
+    const z = 64 + i * 4.6;
+    const x = Math.sin(z * 0.02) * 20 + 6;
+    const p = to(x, z);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  }
+  ctx.stroke();
+  const hole = to(HOLE.x, HOLE.z);
+  ctx.fillStyle = '#7f9a78';
+  ctx.beginPath();
+  ctx.arc(hole.x, hole.y, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(214, 176, 122, 0.9)';
+  ctx.beginPath();
+  const b0 = to(OASIS_BRIDGE.x0, OASIS_BRIDGE.z);
+  const b1 = to(OASIS_BRIDGE.x1, OASIS_BRIDGE.z);
+  ctx.moveTo(b0.x, b0.y);
+  ctx.lineTo(b1.x, b1.y);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(214, 176, 122, 0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const roadV = to(0, -78);
+  const roadV2 = to(0, 64);
   ctx.moveTo(roadV.x, roadV.y);
   ctx.lineTo(roadV2.x, roadV2.y);
-  const roadH = to(-90, 0);
-  const roadH2 = to(90, 0);
+  const roadH = to(-120, 0);
+  const roadH2 = to(96, 0);
   ctx.moveTo(roadH.x, roadH.y);
   ctx.lineTo(roadH2.x, roadH2.y);
+  const overlook = ZONES.find((zone) => zone.id === 'overlook')!;
+  const rampEnd = to(overlook.x, overlook.z);
+  ctx.moveTo(roadV.x, roadV.y);
+  ctx.lineTo(rampEnd.x, rampEnd.y);
   ctx.stroke();
-  const camp = to(CAMP.x, CAMP.z);
-  ctx.fillStyle = '#e07040';
-  ctx.fillRect(camp.x - 2, camp.y - 2, 4, 4);
-  const hole = to(HOLE.x, HOLE.z);
-  ctx.fillStyle = '#7f8f78';
-  ctx.beginPath();
-  ctx.arc(hole.x, hole.y, 3.5, 0, Math.PI * 2);
-  ctx.fill();
+  const marks: { id: string; color: string }[] = [
+    { id: 'camp', color: '#e07040' },
+    { id: 'overlook', color: '#f0c090' },
+    { id: 'ruins', color: '#e6d2a4' },
+    { id: 'flats', color: '#f4efe4' },
+    { id: 'oasis', color: '#8fbf98' },
+    { id: 'crossing', color: '#e7c56a' },
+  ];
+  for (const mark of marks) {
+    const zone = ZONES.find((item) => item.id === mark.id)!;
+    const p = to(zone.x, zone.z);
+    ctx.fillStyle = mark.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, mark.id === 'crossing' ? 2.5 : 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
   for (const body of remotes.values()) {
     const p = to(body.group.position.x, body.group.position.z);
     ctx.fillStyle = '#8ec7d6';
@@ -1077,6 +1155,8 @@ const debug = {
     musicDuration: audio.musicDuration,
     scorePlaying: audio.scorePlaying,
   }),
+  zone: () => dominantZone(player.x, player.z),
+  zoneWeights: () => zoneWeights(player.x, player.z),
   computeSpatialParams,
   sfxReceived: () => sfxReceived.map((event) => ({ ...event })),
   players: () => [
@@ -1287,6 +1367,7 @@ function frame(now: number): void {
     audio.updateVoices(heard);
     syncMic();
     audio.tick();
+    if (!menuOpen) updateRegion();
     sendAcc += dt;
     if (sendAcc >= 1 / 15) {
       sendAcc = 0;

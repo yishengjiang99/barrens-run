@@ -7,14 +7,18 @@ import {
   SPAWN,
   SUN_CHEST,
   colliders,
+  baseTerrain,
   getDressing,
   holeWaterY,
   insideMesa,
   mesaProximity,
+  overlookCapY,
   riverBed,
   roadMask,
   terrainHeight,
 } from './terrain';
+import { buildLandmarks } from './landmarks';
+import { OVERLOOK_PLATEAU } from './zones';
 
 export interface ChestState {
   id: string;
@@ -31,9 +35,10 @@ export interface PropState {
   name: string;
   x: number;
   z: number;
-  kind: 'banner' | 'drum' | 'sack';
+  kind: 'banner' | 'drum' | 'sack' | 'pot' | 'brazier' | 'chime';
   mesh: THREE.Object3D;
   pulse: number;
+  lit?: boolean;
 }
 
 export interface WorldHandles {
@@ -75,7 +80,14 @@ function paint(geo: THREE.BufferGeometry, color: THREE.Color): void {
 export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): WorldHandles {
   colliders.length = 0;
   for (const m of MESAS) {
-    colliders.push({ kind: 'box', minX: m.minX, maxX: m.maxX, minZ: m.minZ, maxZ: m.maxZ });
+    const hole = m === MESAS[1] ? OVERLOOK_PLATEAU : null;
+    if (!hole) {
+      colliders.push({ kind: 'box', minX: m.minX, maxX: m.maxX, minZ: m.minZ, maxZ: m.maxZ });
+      continue;
+    }
+    colliders.push({ kind: 'box', minX: m.minX, maxX: hole.minX, minZ: m.minZ, maxZ: m.maxZ });
+    colliders.push({ kind: 'box', minX: hole.maxX, maxX: m.maxX, minZ: m.minZ, maxZ: m.maxZ });
+    colliders.push({ kind: 'box', minX: hole.minX, maxX: hole.maxX, minZ: m.minZ, maxZ: hole.minZ });
   }
   colliders.push({ kind: 'cyl', x: 0, z: -2, r: 0.95 });
 
@@ -105,6 +117,8 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
 
   const chests = makeChests(scene);
   const props = makeProps(scene);
+  const landmarks = buildLandmarks(scene, props.bannerTime);
+  props.list.push(...landmarks.props);
   const fire = makeFire();
   scene.add(fire.group);
   const fireLight = new THREE.PointLight(0xff7a3a, 6, 16, 2);
@@ -160,6 +174,7 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
       shafts.position.set(focus.x, focus.y + 8, focus.z).addScaledVector(lightDir, -28);
       fire.group.scale.setScalar(1 + Math.sin(time * 14) * 0.08 + Math.sin(time * 23) * 0.04);
       fireLight.intensity = (6.4 + Math.sin(time * 11) * 1.5 + Math.sin(time * 27) * 0.8 + Math.sin(time * 6.5) * 0.45) * (0.85 + 0.15 * this.sunDapple);
+      waterTime.value = time;
       for (const chest of chests) {
         const target = chest.open ? -1.35 : 0;
         chest.lid.rotation.x = THREE.MathUtils.damp(chest.lid.rotation.x, target, 7, dt);
@@ -169,14 +184,42 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
           prop.pulse = Math.max(0, prop.pulse - dt * 2.2);
           const s = 1 + prop.pulse * 0.18;
           prop.mesh.scale.set(s, 1 + prop.pulse * 0.08, s);
-        } else if (prop.kind === 'sack') {
+        } else if (prop.kind === 'sack' || prop.kind === 'pot') {
           prop.pulse = Math.max(0, prop.pulse - dt);
           prop.mesh.rotation.z = Math.sin(prop.pulse * 12) * prop.pulse * 0.4;
+          if (prop.kind === 'pot') {
+            const s = 1 + prop.pulse * 0.08;
+            prop.mesh.scale.set(1.1 * s, 0.72 * s, 1.1 * s);
+          }
+        } else if (prop.kind === 'chime') {
+          prop.pulse = Math.max(0, prop.pulse - dt * 0.6);
+          prop.mesh.rotation.z = Math.sin(prop.pulse * 18) * prop.pulse * 0.35;
+        } else if (prop.kind === 'brazier') {
+          prop.pulse = Math.max(0, prop.pulse - dt * 0.8);
+          landmarks.brazierFlame.visible = !!prop.lit;
+          landmarks.brazierSmoke.visible = !!prop.lit;
+          landmarks.brazierFlame.scale.setScalar(prop.lit ? 1 + Math.sin(time * 14) * 0.1 + prop.pulse * 0.6 : 1);
         } else {
           prop.pulse = Math.max(0, prop.pulse - dt * 0.35);
           props.bannerBoost.value = 0.15 + prop.pulse * 0.85;
         }
       }
+      if (landmarks.brazierSmoke.visible) {
+        const smoke = landmarks.brazierSmoke.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < smoke.count; i++) {
+          let sy = smoke.getY(i) + dt * 0.8;
+          if (sy > 4.2) sy = 1.1;
+          smoke.setY(i, sy);
+        }
+        smoke.needsUpdate = true;
+      }
+      const embers = landmarks.embers.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < embers.count; i++) {
+        let ey = embers.getY(i) + dt * (0.6 + (i % 4) * 0.15);
+        if (ey > terrainHeight(-146, 16) + 2.4) ey = terrainHeight(-146, 16) + 0.35;
+        embers.setY(i, ey);
+      }
+      embers.needsUpdate = true;
       const dustPos = dust.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < dustPos.count; i++) {
         let y = dustPos.getY(i) + dt * (0.15 + (i % 5) * 0.05);
@@ -478,7 +521,7 @@ function terrainTint(x: number, z: number): THREE.Color {
 }
 
 function makeTerrain(): THREE.Mesh {
-  const seg = 96;
+  const seg = 120;
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
@@ -521,7 +564,7 @@ function makeMesas(): THREE.Mesh {
     for (let i = 0; i < 6; i++) {
       const x = m.minX + ((i % 3) / 2) * (m.maxX - m.minX);
       const z = m.minZ + (Math.floor(i / 3) / 1) * (m.maxZ - m.minZ);
-      samples.push(terrainHeight(x, z));
+      samples.push(baseTerrain(x, z));
     }
     const base = Math.min(...samples) - 1.2;
     const top = base + m.h;
@@ -543,6 +586,19 @@ function makeMesas(): THREE.Mesh {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.translate((m.minX + m.maxX) / 2, (base + top) / 2, (m.minZ + m.maxZ) / 2);
+    if (m === MESAS[1]) {
+      const cap = overlookCapY();
+      const pos = geo.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        if (
+          x >= OVERLOOK_PLATEAU.minX && x <= OVERLOOK_PLATEAU.maxX
+          && z >= OVERLOOK_PLATEAU.minZ && z <= OVERLOOK_PLATEAU.maxZ
+          && pos.getY(i) > cap - 4
+        ) pos.setY(i, cap + 0.02);
+      }
+    }
     geos.push(geo);
   }
   const merged = mergeGeometries(geos, false)!;
@@ -560,7 +616,7 @@ function makeRiverRibbon(): THREE.Mesh {
   for (let i = 0; i <= 36; i++) {
     const z = 64 + i * 3.6;
     const x = Math.sin(z * 0.02) * 20 + 6;
-    const y = terrainHeight(x, z) + 0.06;
+    const y = baseTerrain(x, z) + 0.06;
     positions.push(x - half, y, z, x + half, y, z);
     if (i > 0) {
       const a = (i - 1) * 2;
@@ -585,17 +641,30 @@ function makeRiverRibbon(): THREE.Mesh {
   return mesh;
 }
 
+const waterTime = { value: 0 };
+
 function makeWater(): THREE.Mesh {
-  const geo = new THREE.CircleGeometry(HOLE.radius * 0.72, 24);
+  const geo = new THREE.CircleGeometry(HOLE.radius * 0.72, 28);
   geo.rotateX(-Math.PI / 2);
   const y = holeWaterY();
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x6e7c68,
-    roughness: 0.18,
-    metalness: 0.05,
+    color: 0x6e8c78,
+    roughness: 0.16,
+    metalness: 0.08,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.82,
   });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        transformed.y += sin(uTime * 1.7 + position.x * 0.55 + position.z * 0.42) * 0.045
+          + sin(uTime * 2.6 + position.x * 1.3) * 0.02;`,
+      );
+  };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(HOLE.x, y, HOLE.z);
   mesh.receiveShadow = true;
@@ -731,6 +800,8 @@ function makeHuts(): THREE.InstancedMesh {
     { x: -158, z: 8, rot: 0.4, scale: 1.05 },
     { x: -162, z: 30, rot: 1.1, scale: 0.92 },
     { x: -130, z: 4, rot: -0.5, scale: 1.12 },
+    { x: -172, z: 18, rot: 0.8, scale: 0.88 },
+    { x: -138, z: 34, rot: -0.2, scale: 0.96 },
   ];
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
   mesh.castShadow = true;
@@ -960,6 +1031,7 @@ function makeGrass(time: { value: number }): THREE.InstancedMesh {
     const x = -185 + ((guard * 47) % 370);
     const z = -170 + ((guard * 91) % 340);
     if (insideMesa(x, z) || roadMask(x, z) > 0.35 || riverBed(x, z) > 0.4) continue;
+    if (x >= OVERLOOK_PLATEAU.minX && x <= OVERLOOK_PLATEAU.maxX && z >= OVERLOOK_PLATEAU.minZ && z <= OVERLOOK_PLATEAU.maxZ) continue;
     if (mesaProximity(x, z) > 0.55) continue;
     if (Math.hypot(x - HOLE.x, z - HOLE.z) < HOLE.radius * 0.7) continue;
     if (Math.hypot(x - CAMP.x, z - CAMP.z) < 8) continue;
@@ -1098,7 +1170,7 @@ function makeFire(): { group: THREE.Group } {
 }
 
 function makeDust(): THREE.Points {
-  const count = 180;
+  const count = 320;
   const positions = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
     positions[i * 3] = SPAWN.x + (Math.random() - 0.5) * 30;
@@ -1123,7 +1195,7 @@ function makeCreatures(): { birds: THREE.InstancedMesh; beasts: THREE.InstancedM
   const wing = new THREE.BoxGeometry(0.7, 0.04, 0.22);
   const geo = mergeGeometries([body, wing], false)!;
   const birdMat = standard(0x3e342c, 0.7);
-  const birds = new THREE.InstancedMesh(geo, birdMat, 5);
+  const birds = new THREE.InstancedMesh(geo, birdMat, 9);
   birds.castShadow = false;
   birds.userData.pickKind = 'bird';
   const beastBody = new THREE.BoxGeometry(1.1, 0.55, 0.45);
@@ -1151,6 +1223,10 @@ function makeCreatures(): { birds: THREE.InstancedMesh; beasts: THREE.InstancedM
     { cx: 40, cz: 40, r: 18, y: 20, speed: 0.09, phase: 2.1 },
     { cx: -60, cz: -10, r: 16, y: 15, speed: 0.13, phase: 0.4 },
     { cx: 0, cz: 80, r: 26, y: 22, speed: 0.07, phase: 3 },
+    { cx: 78, cz: -150, r: 34, y: 36, speed: 0.05, phase: 0.6 },
+    { cx: 40, cz: -130, r: 26, y: 32, speed: 0.06, phase: 2.4 },
+    { cx: 122, cz: 96, r: 18, y: 24, speed: 0.09, phase: 1.1 },
+    { cx: 130, cz: 110, r: 14, y: 22, speed: 0.11, phase: 2.8 },
   ];
   const beastPaths = [
     { cx: 30, cz: 40, r: 14, speed: 0.05, phase: 0.2 },
@@ -1167,7 +1243,7 @@ function makeCreatures(): { birds: THREE.InstancedMesh; beasts: THREE.InstancedM
         const z = p.cz + Math.sin(a) * p.r * 0.75;
         dummy.position.set(x, p.y + Math.sin(time * 2 + i) * 0.4, z);
         dummy.rotation.set(0, -a + Math.PI / 2, Math.sin(time * 8 + i) * 0.35);
-        dummy.scale.setScalar(1);
+        dummy.scale.setScalar(i >= 5 ? 1.7 : 1);
         dummy.updateMatrix();
         birds.setMatrixAt(i, dummy.matrix);
       });

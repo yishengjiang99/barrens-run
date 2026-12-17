@@ -6,6 +6,11 @@ export const CAMP = { x: -146, z: 16, radius: 26 };
 export const HOLE = { x: 24, z: 162, radius: 15 };
 export const SPAWN = { x: 6, z: 22 };
 export const SUN_CHEST = { x: 6, z: 15.5 };
+/** Crossroads. The dry well sits just north of this point, signs stand further out. */
+export const HUB = { x: 0, z: 0 };
+export const WELL = { x: 0, z: -2 };
+export const LOBBY_RADIUS = 4.5;
+export const LOBBY_SLOTS = 6;
 
 export const MESAS: { minX: number; maxX: number; minZ: number; maxZ: number; h: number }[] = [
   { minX: -190, maxX: -28, minZ: -192, maxZ: -124, h: 15 },
@@ -75,6 +80,37 @@ export function mesaOutside(x: number, z: number, m: (typeof MESAS)[number]): nu
   const dx = Math.max(m.minX - x, 0, x - m.maxX);
   const dz = Math.max(m.minZ - z, 0, z - m.maxZ);
   return Math.hypot(dx, dz);
+}
+
+/** Stable 0–5 seat on the lobby ring from a peer id (or any string). */
+export function lobbySlot(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return (h >>> 0) % LOBBY_SLOTS;
+}
+
+/**
+ * A seat on a 4.5 m ring around the crossroads, facing the hub.
+ * Every seat is between 3.5 m and 6.5 m from the center, clear of the well,
+ * and the far side of the ring is still under 10 m from the near side.
+ */
+export function lobbySpawn(slot: number): { x: number; z: number; camYaw: number } {
+  const s = ((Math.floor(slot) % LOBBY_SLOTS) + LOBBY_SLOTS) % LOBBY_SLOTS;
+  const angle = -Math.PI / 2 + (s + 0.5) * ((Math.PI * 2) / LOBBY_SLOTS);
+  let x = HUB.x + Math.cos(angle) * LOBBY_RADIUS;
+  let z = HUB.z + Math.sin(angle) * LOBBY_RADIUS;
+  const wx = x - WELL.x;
+  const wz = z - WELL.z;
+  const wd = Math.hypot(wx, wz);
+  if (wd < 2.4 && wd > 1e-4) {
+    x = WELL.x + (wx / wd) * 2.4;
+    z = WELL.z + (wz / wd) * 2.4;
+  }
+  const hd = Math.hypot(x - HUB.x, z - HUB.z) || 1;
+  const clamped = Math.min(6.5, Math.max(3.5, hd));
+  x = HUB.x + ((x - HUB.x) / hd) * clamped;
+  z = HUB.z + ((z - HUB.z) / hd) * clamped;
+  return { x, z, camYaw: Math.atan2(x - HUB.x, z - HUB.z) };
 }
 
 export function insideMesa(x: number, z: number): boolean {

@@ -14,7 +14,7 @@ Live site (after the GitHub Pages workflow runs on `main`): <https://yishengjian
 - **V** or the **Mic** button shares your microphone with people standing near you. The button is at least 44×44 px. Music mute does not silence voice.
 - **F** uses a camp object or chest within 2.5 m: the camp banner, the hide drum, the water sack, and three chests. A prompt shows the object’s name when you are close enough.
 - **Esc** releases the mouse and opens the menu. **M** or the speaker button mutes the music only. Footsteps and other effects keep playing.
-- Touch: the left stick moves, a drag on the right looks, and the Jump / Use / Strike buttons are at least 44×44 px.
+- Touch: the left stick is anchored under your thumb. A light push walks, and pushing past about three quarters of the pad (or the **Run** button) sprints. Drag the right side to look. **Jump**, **Use**, **Strike**, **Mic**, music, and **Menu** sit in a thumb cluster at least 48 px tall. Phones do not use pointer lock; **Enter the grass** starts play on that tap and unlocks audio. The HUD keeps clear of the notch and the home bar.
 - Keys are tracked by `event.code` and cleared when the window blurs. The frame step is capped at 0.05 s.
 
 Click the scene (or **Enter the grass**) to lock the pointer and start the music.
@@ -124,7 +124,7 @@ Scene rate is 30 fps. Each clip is also pushed to an NLA track of the same name.
 
 ## The place
 
-Dryreach is a seeded 400×400 m savanna: the same height for every client. North and east are red mesas you cannot walk through. The center is a packed-earth junction with four wooden signs (Redmesa Watch, Dustspire, Salt Cistern, Thorn Hollow), a stone ring, and a dry well. West is a bristle camp (huts, drying racks, a crackling fire, banner, drum, water sack). South is a cracked riverbed and a watering hole. Eighty twisted flat-topped trees, boulders, sun-bleached bones, termite mounds, a wrecked cart, and three chests are scattered on the grass. Grass cards sway in the vertex shader. Eight ambient creatures follow baked closed paths. A north-up minimap sits in the corner.
+Dryreach is a seeded 400×400 m savanna: the same height for every client. North and east are red mesas you cannot walk through. The center is a packed-earth junction with four wooden signs (Redmesa Watch, Dustspire, Salt Cistern, Thorn Hollow), a stone ring, and a dry well. Everyone appears on a 4.5 m ring around that crossroads, between 3.5 m and 6.5 m from the hub and facing inward, so a full room is already standing together when you arrive. West is a bristle camp (huts, drying racks, a crackling fire, banner, drum, water sack). South is a cracked riverbed and a watering hole. Eighty twisted flat-topped trees, boulders, sun-bleached bones, termite mounds, a wrecked cart, and three chests are scattered on the grass. Grass cards sway in the vertex shader. Eight ambient creatures follow baked closed paths. A north-up minimap sits in the corner.
 
 Late-afternoon sun, ACES filmic grading, soft shadows, drifting dust, and reddish-ochre fog. The sky dome carries a soft sun halo. One cloud sheet drifts across that sky with amber rims, and one volumetric shaft mesh drops god rays along the sun. Both are a single draw each, so the frame stays under 80 draw calls. Clouds crossing the sun dim the shafts and the sun together. Trees, rocks, grass, bones, and mounds are instanced.
 

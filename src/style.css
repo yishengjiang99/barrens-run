@@ -14,6 +14,10 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   background:
     radial-gradient(1100px 640px at 80% 0%, rgba(215, 160, 74, 0.22), transparent 60%),
     radial-gradient(900px 600px at 0% 100%, rgba(110, 42, 34, 0.55), transparent 55%),
@@ -30,14 +34,25 @@ html, body {
   display: block;
   z-index: 1;
   touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 #menu {
   position: fixed;
   inset: 0;
   z-index: 2;
-  overflow: auto;
-  padding: 28px 22px 40px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding:
+    calc(20px + env(safe-area-inset-top, 0px))
+    calc(16px + env(safe-area-inset-right, 0px))
+    calc(28px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
   background: transparent;
   pointer-events: none;
 }
@@ -134,7 +149,12 @@ h1 {
 }
 
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase; }
+.field input, #code, .room-row button, .enter {
+  min-height: 44px;
+}
 .field input, #code {
+  -webkit-user-select: text;
+  user-select: text;
   font: inherit;
   letter-spacing: 0.08em;
   text-transform: none;
@@ -183,8 +203,8 @@ h1 {
 #hud { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
 #room-label {
   position: absolute;
-  top: 16px;
-  left: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: calc(16px + env(safe-area-inset-left, 0px));
   background: rgba(42, 16, 12, 0.82);
   border: 1px solid rgba(243, 234, 215, 0.45);
   padding: 10px 14px;
@@ -195,8 +215,8 @@ h1 {
 }
 #map {
   position: absolute;
-  right: 16px;
-  bottom: 16px;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   width: 168px;
   height: 168px;
   border-radius: 12px;
@@ -219,8 +239,8 @@ h1 {
 
 #audio-controls {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
   z-index: 30;
   display: flex;
   align-items: center;
@@ -252,8 +272,8 @@ h1 {
 }
 #mic-note {
   position: fixed;
-  top: 72px;
-  right: 16px;
+  top: calc(72px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
   z-index: 5;
   margin: 0;
   max-width: 220px;
@@ -285,12 +305,12 @@ h1 {
   vertical-align: middle;
 }
 
-#touch { display: none; position: fixed; inset: 0; z-index: 4; pointer-events: none; }
-#stick, #lookpad, #touch-buttons { pointer-events: auto; }
+#touch { display: none; position: fixed; inset: 0; z-index: 4; pointer-events: none; touch-action: none; }
+#stick, #lookpad, #touch-buttons { pointer-events: auto; touch-action: none; }
 #stick {
   position: absolute;
-  left: 22px;
-  bottom: 28px;
+  left: calc(16px + env(safe-area-inset-left, 0px));
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   width: 128px;
   height: 128px;
   border-radius: 50%;
@@ -305,24 +325,76 @@ h1 {
   border-radius: 50%;
   background: rgba(215, 160, 74, 0.85);
 }
-#lookpad { position: absolute; right: 0; top: 0; width: 46%; height: 70%; }
+#lookpad {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 58%;
+  bottom: 250px;
+  height: auto;
+}
 #touch-buttons {
   position: absolute;
-  right: 18px;
-  bottom: 24px;
-  display: flex;
-  gap: 10px;
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 168px;
 }
-#touch button { min-width: 56px; min-height: 56px; padding: 12px; }
+#touch button {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 8px 6px;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+#btn-attack { grid-column: 1 / -1; }
+#btn-use.ready { box-shadow: 0 0 0 3px var(--ochre); }
+#btn-run[aria-pressed="true"] {
+  background: linear-gradient(#e6c27a, #a56a28);
+  color: #2a100c;
+}
 
-@media (pointer: coarse), (max-width: 820px) {
+body.touch #touch { display: block; }
+body.touch.menu-open #touch { display: none; }
+body.touch #audio-controls { display: none; }
+body.touch #map {
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  top: calc(72px + env(safe-area-inset-top, 0px));
+  right: auto;
+  bottom: auto;
+  width: 104px;
+  height: 104px;
+}
+
+@media (pointer: coarse) {
   #touch { display: block; }
-  .cards { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
-  .preview { height: 200px; }
-  #map { width: 120px; height: 120px; }
+  body.menu-open #touch { display: none; }
+  #audio-controls { display: none; }
+}
+
+@media (max-width: 900px) {
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .preview { height: 140px; }
+  h1 { font-size: 44px; letter-spacing: 0.08em; }
+  .lede { font-size: 15px; }
+  .room-row { width: 100%; }
+  #code { flex: 1 1 120px; width: auto; min-width: 0; }
+}
+
+@media (min-width: 901px) {
+  .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (max-width: 640px) {
-  h1 { letter-spacing: 0.08em; }
-  #menu { padding: 16px 12px 28px; }
+  h1 { font-size: 40px; letter-spacing: 0.06em; }
+  .preview { height: 108px; }
+  #menu {
+    padding:
+      calc(12px + env(safe-area-inset-top, 0px))
+      calc(12px + env(safe-area-inset-right, 0px))
+      calc(20px + env(safe-area-inset-bottom, 0px))
+      calc(12px + env(safe-area-inset-left, 0px));
+  }
 }

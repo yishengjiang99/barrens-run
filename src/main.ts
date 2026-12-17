@@ -13,7 +13,7 @@ import { RoomClient, type SfxEvent, type Snapshot } from './net';
 import { ProximityVoice } from './voice';
 import { FIRST_PUBLIC_ROOM, ROOM_CAPACITY, clientRoomAfterFull } from './rooms';
 import { computeSpatialParams } from './spatial';
-import { CAMP, HOLE, MESAS, SPAWN, resolveCollision, smoothstep, terrainHeight } from './terrain';
+import { CAMP, HOLE, MESAS, lobbySlot, lobbySpawn, resolveCollision, smoothstep, terrainHeight } from './terrain';
 import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -43,7 +43,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.22;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
 const scene = new THREE.Scene();
 scene.background = null;
@@ -71,18 +71,21 @@ const audio = new SavannaAudio();
 const net = new RoomClient();
 const voice = new ProximityVoice(audio, () => net.linkIds());
 
+const bootSeat = lobbySpawn(crypto.getRandomValues(new Uint32Array(1))[0] % 6);
 const player = {
-  x: SPAWN.x,
-  y: terrainHeight(SPAWN.x, SPAWN.z),
-  z: SPAWN.z,
-  yaw: Math.PI,
+  x: bootSeat.x,
+  y: terrainHeight(bootSeat.x, bootSeat.z),
+  z: bootSeat.z,
+  yaw: 0,
   vy: 0,
   grounded: true,
 };
 const playerGroup = new THREE.Group();
 scene.add(playerGroup);
 
-let camYaw = 0;
+let camYaw = bootSeat.camYaw;
+let lobbyAnchor = { x: bootSeat.x, z: bootSeat.z };
+player.yaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
 let pitch = 0.34;
 let selected: CharId = 'outrunner';
 let displayName = localStorage.getItem(NAME_KEY) || 'Walker 1';
@@ -155,7 +158,10 @@ net.onLeave = (id) => {
 net.onPeerReady = (peer) => voice.attachPeer(peer, net.myId);
 net.onPeerGone = () => voice.detachPeer();
 net.onLink = (id) => voice.notePeer(id);
-net.onRole = () => updateRoomLabel();
+net.onRole = (role) => {
+  updateRoomLabel();
+  if ((role === 'host' || role === 'member') && net.myId && net.myId !== 'local') settleLobby(net.myId);
+};
 net.onCensus = () => updateRoomLabel();
 net.onRoomFull = (room) => {
   const decision = clientRoomAfterFull(room, explicitRoom, ROOM_CAPACITY);
@@ -277,6 +283,25 @@ function lerpAngle(a: number, b: number, t: number): number {
   while (delta > Math.PI) delta -= Math.PI * 2;
   while (delta < -Math.PI) delta += Math.PI * 2;
   return a + delta * t;
+}
+
+function settleLobby(id: string): void {
+  const moved = Math.hypot(player.x - lobbyAnchor.x, player.z - lobbyAnchor.z);
+  if (moved > 1.5) return;
+  const spot = lobbySpawn(lobbySlot(id));
+  player.x = spot.x;
+  player.z = spot.z;
+  player.y = terrainHeight(spot.x, spot.z);
+  player.grounded = true;
+  player.vy = 0;
+  camYaw = spot.camYaw;
+  player.yaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
+  lobbyAnchor = { x: spot.x, z: spot.z };
+  camera.position.set(
+    player.x + Math.sin(camYaw) * 6.9,
+    player.y + 2.2,
+    player.z + Math.cos(camYaw) * 6.9,
+  );
 }
 
 function spawnVisual(): void {
@@ -440,6 +465,7 @@ function updatePrompt(): void {
   promptText = near ? `F  ${near.name}` : null;
   promptEl.hidden = !promptText;
   promptEl.textContent = promptText ?? '';
+  document.getElementById('btn-use')?.classList.toggle('ready', !!near);
 }
 
 function updatePlayer(dt: number): void {
@@ -685,7 +711,7 @@ function updateNames(): void {
 function resize(): void {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
@@ -739,7 +765,9 @@ function renderGame(): void {
 function syncMic(): void {
   const snap = voice.snapshot();
   micBtn.setAttribute('aria-pressed', snap.state === 'live' ? 'true' : 'false');
+  document.getElementById('btn-mic')?.setAttribute('aria-pressed', snap.state === 'live' ? 'true' : 'false');
   micBtn.classList.toggle('speaking', snap.speaking);
+  document.getElementById('btn-mic')?.classList.toggle('speaking', snap.speaking);
   micBtn.classList.toggle('denied', snap.state === 'denied' || snap.state === 'missing');
   micLive.hidden = !snap.speaking;
   micNote.hidden = !snap.note;
@@ -750,6 +778,7 @@ function openMenu(): void {
   menuOpen = true;
   menuEl.hidden = false;
   hudEl.hidden = true;
+  document.body.classList.add('menu-open');
   input.keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
   updateRoomLabel();
@@ -786,6 +815,7 @@ function beginPlay(): void {
   hudEl.hidden = false;
   updateRoomLabel();
   audio.unlock();
+  document.body.classList.remove('menu-open');
   input.requestLock();
 }
 
@@ -957,14 +987,36 @@ nameInput.addEventListener('change', () => {
 enterBtn.addEventListener('click', () => {
   beginPlay();
 });
+function syncMute(): void {
+  muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
+  muteBtn.textContent = audio.muted ? '♪' : '♫';
+  const touchMute = document.getElementById('btn-mute');
+  touchMute?.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
+  if (touchMute) touchMute.textContent = audio.muted ? '♪' : '♫';
+}
+
 muteBtn.addEventListener('click', () => {
   audio.unlock();
   audio.toggleMute();
-  muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
-  muteBtn.textContent = audio.muted ? '♪' : '♫';
+  syncMute();
 });
 micBtn.addEventListener('click', () => {
   void voice.toggle().then(() => syncMic()).catch(() => syncMic());
+});
+document.getElementById('btn-mic')?.addEventListener('click', () => {
+  void voice.toggle().then(() => syncMic()).catch(() => syncMic());
+});
+document.getElementById('btn-menu')?.addEventListener('click', () => {
+  if (started && !menuOpen) openMenu();
+});
+document.getElementById('btn-run')?.addEventListener('click', () => {
+  const on = input.toggleRun();
+  document.getElementById('btn-run')?.setAttribute('aria-pressed', on ? 'true' : 'false');
+});
+document.getElementById('btn-mute')?.addEventListener('click', () => {
+  audio.unlock();
+  audio.toggleMute();
+  syncMute();
 });
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started && !menuOpen) {
@@ -979,16 +1031,18 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && !e.repeat) {
     audio.unlock();
     audio.toggleMute();
-    muteBtn.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
-    muteBtn.textContent = audio.muted ? '♪' : '♫';
+    syncMute();
   }
 });
 document.addEventListener('pointerlockchange', () => {
+  if (input.coarse) return;
   if (!document.pointerLockElement && started && !menuOpen) openMenu();
 });
 canvas.addEventListener('click', () => {
   if (!menuOpen) input.requestLock();
 });
+canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+window.addEventListener('gesturestart', (e: Event) => e.preventDefault());
 
 const hashed = readHash();
 if (hashed) {
@@ -998,6 +1052,12 @@ if (hashed) {
 } else {
   explicitRoom = false;
   showRoom(publicCode);
+}
+document.body.classList.toggle('touch', input.coarse);
+document.body.classList.add('menu-open');
+if (input.coarse) {
+  const hint = document.querySelector('.hint');
+  if (hint) hint.textContent = 'Stick moves · push hard or Run to sprint · drag the right side to look · Menu pauses';
 }
 window.addEventListener('beforeunload', () => net.stop());
 

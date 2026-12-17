@@ -5,6 +5,10 @@ export class Input {
   rmb = false;
   touchForward = 0;
   touchStrafe = 0;
+  /** Latched by the Run button. Full-tilt on the stick also sprints. */
+  touchRun = false;
+  stickSprint = false;
+  readonly coarse = navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
   lookDx = 0;
   lookDy = 0;
   attackQueued = false;
@@ -33,6 +37,7 @@ export class Input {
       this.rmb = false;
       this.touchForward = 0;
       this.touchStrafe = 0;
+      this.stickSprint = false;
       this.stickId = null;
       this.lookId = null;
     });
@@ -70,9 +75,22 @@ export class Input {
   }
 
   requestLock(): void {
-    if (document.pointerLockElement !== this.canvas) {
-      void this.canvas.requestPointerLock();
+    if (this.coarse) return;
+    const lock = this.canvas.requestPointerLock?.bind(this.canvas);
+    if (!lock) return;
+    try {
+      const pending = lock();
+      if (pending && typeof (pending as Promise<void>).catch === 'function') {
+        void (pending as Promise<void>).catch(() => { /* phones have no pointer lock */ });
+      }
+    } catch {
+      /* phones have no pointer lock */
     }
+  }
+
+  toggleRun(): boolean {
+    this.touchRun = !this.touchRun;
+    return this.touchRun;
   }
 
   axis(): { forward: number; strafe: number; run: boolean } {
@@ -90,7 +108,7 @@ export class Input {
     return {
       forward,
       strafe,
-      run: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      run: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchRun || this.stickSprint,
     };
   }
 
@@ -112,11 +130,12 @@ export class Input {
     const setStick = (clientX: number, clientY: number) => {
       const dx = clientX - this.stickOrigin.x;
       const dy = clientY - this.stickOrigin.y;
-      const max = 56;
+      const max = 54;
       const mag = Math.hypot(dx, dy) || 1;
       const k = Math.min(1, mag / max);
       this.touchStrafe = (dx / mag) * k;
       this.touchForward = (-dy / mag) * k;
+      this.stickSprint = k >= 0.75;
       const knob = document.getElementById('knob');
       if (knob) {
         const ox = (dx / mag) * k * 28;
@@ -128,7 +147,8 @@ export class Input {
     stick.addEventListener('touchstart', (e) => {
       const t = e.changedTouches[0];
       this.stickId = t.identifier;
-      this.stickOrigin = { x: t.clientX, y: t.clientY };
+      const rect = stick.getBoundingClientRect();
+      this.stickOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       setStick(t.clientX, t.clientY);
       e.preventDefault();
     }, { passive: false });
@@ -144,6 +164,7 @@ export class Input {
           this.stickId = null;
           this.touchForward = 0;
           this.touchStrafe = 0;
+          this.stickSprint = false;
           const knob = document.getElementById('knob');
           if (knob) knob.style.transform = 'translate(0px, 0px)';
         }
@@ -187,5 +208,8 @@ export class Input {
       this.interactQueued = true;
       e.preventDefault();
     }, { passive: false });
+    jump?.addEventListener('click', () => { this.jumpQueued = true; });
+    attack?.addEventListener('click', () => { this.attackQueued = true; });
+    use?.addEventListener('click', () => { this.interactQueued = true; });
   }
 }

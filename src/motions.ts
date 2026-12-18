@@ -214,10 +214,25 @@ export function buildLocomotionClips(model: THREE.Object3D): Partial<Record<Clip
     turnL.push(turnPose(phase, -1));
     turnR.push(turnPose(phase, 1));
   }
-  return {
+  const clips: Partial<Record<ClipName, THREE.AnimationClip>> = {
     strafe_left: clipFromPoses('strafe_left', 0.72, strafeL, maps, rests),
     strafe_right: clipFromPoses('strafe_right', 0.72, strafeR, maps, rests),
     turn_left: clipFromPoses('turn_left', 0.58, turnL, maps, rests),
     turn_right: clipFromPoses('turn_right', 0.58, turnR, maps, rests),
   };
+  // Plainswalker's hide hangs just behind the hips. A turn plants a foot
+  // back through that hem. Tip the cloak on its own local X so it trails
+  // behind the stride. Walk and run already key this in the exported clip.
+  const cloak = findBone(model, 'cloak');
+  if (cloak) {
+    const hang = cloak.quaternion.clone().multiply(
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.4),
+    );
+    for (const clip of Object.values(clips)) {
+      if (!clip) continue;
+      const values = [hang.x, hang.y, hang.z, hang.w, hang.x, hang.y, hang.z, hang.w];
+      clip.tracks.push(new THREE.QuaternionKeyframeTrack('cloak.quaternion', [0, clip.duration], values));
+    }
+  }
+  return clips;
 }

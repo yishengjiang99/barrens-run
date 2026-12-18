@@ -174,7 +174,7 @@ def plan(meas, speed, duty, prefer_frames, drop):
     chosen = prefer_frames
     travel = speed * duty * (prefer_frames / FPS)
     limit = meas.max_travel(drop)
-    while travel > limit * 0.78 and chosen > 8:
+    while travel > limit * 0.9 and chosen > 10:
         chosen -= 1
         travel = speed * duty * (chosen / FPS)
     return chosen, travel
@@ -261,12 +261,6 @@ def upper_spec(kind, phase, style, gear):
         "chest": {"forward": lean * 0.85, "side": -twist * 0.85},
         "neck": {"forward": style["neck"] - lean * 0.25, "side": -twist * 0.4},
         "head": {"forward": style["head"] + head_lag * style["head_sway"], "side": -twist * 0.25},
-        "upper_arm.L": {"forward": arm * style["arm"], "side": style["arm_out"]},
-        "upper_arm.R": {"forward": -arm * style["arm_r"], "side": -style["arm_out"]},
-        "lower_arm.L": {"up": style["elbow"] * (0.55 + 0.45 * max(0.0, -arm))},
-        "lower_arm.R": {"up": style["elbow_r"] * (0.55 + 0.45 * max(0.0, arm))},
-        "hand.L": {"forward": arm * style["arm"] * 0.18},
-        "hand.R": {"forward": -arm * style["arm_r"] * 0.18},
     }
     if kind == "bird":
         spec["pelvis"] = {"loc": bob_loc, "side": sway * 0.3}
@@ -286,9 +280,10 @@ def upper_spec(kind, phase, style, gear):
     if "spear" in gear:
         spec["spear"] = {"forward": 0.06 * math.sin(w - 0.7)}
     if "cloak" in gear:
-        spec["cloak"] = {"forward": 0.22 * math.sin(w - 0.55), "side": 0.38 * math.sin(w - 0.2)}
-        spec["horn.L"] = {"side": 0.05 * math.sin(w - 0.3)}
-        spec["horn.R"] = {"side": -0.05 * math.sin(w - 0.3)}
+        # A small lag. A big swing reads as a staff stuck out from the back.
+        spec["cloak"] = {"forward": 0.05 * math.sin(w - 0.8)}
+        spec["horn.L"] = {"side": 0.03 * math.sin(w - 0.4)}
+        spec["horn.R"] = {"side": -0.03 * math.sin(w - 0.4)}
     if "quill" in gear:
         spec["quill"] = {"forward": 0.14 * math.sin(2 * w - 0.4), "side": 0.18 * math.sin(w - 0.25)}
     return spec
@@ -296,16 +291,18 @@ def upper_spec(kind, phase, style, gear):
 
 def styles_for(kind):
     human_walk = dict(
-        bob=0.055, sway=0.55, twist=0.36, lean=0.08, flex=0.0,
-        arm=1.05, arm_r=1.05, arm_out=0.22, elbow=0.45, elbow_r=0.45,
-        neck=0.04, head=0.02, head_sway=0.08, base_drop=0.12,
-        lift=0.28, heel=0.09, duty=0.50, frames=16,
+        bob=0.07, sway=0.4, twist=0.22, lean=0.0, flex=0.0,
+        spine_lean=0.08, chest_lean=0.14, neck_lean=0.04,
+        hand_reach=0.22, arm_drop=0.64,
+        neck=0.0, head=0.0, head_sway=0.04, base_drop=0.18,
+        lift=0.22, heel=0.16, duty=0.50, frames=20,
     )
     human_run = dict(
-        bob=0.08, sway=0.2, twist=0.4, lean=0.18, flex=-0.18,
-        arm=1.35, arm_r=1.35, arm_out=0.34, elbow=1.05, elbow_r=1.05,
-        neck=0.02, head=-0.04, head_sway=0.1, base_drop=0.22,
-        lift=0.42, heel=0.14, duty=0.34, frames=12,
+        bob=0.09, sway=0.16, twist=0.2, lean=0.0, flex=-0.14,
+        spine_lean=0.16, chest_lean=0.26, neck_lean=0.08,
+        hand_reach=0.32, arm_drop=0.48,
+        neck=-0.04, head=-0.06, head_sway=0.04, base_drop=0.2,
+        lift=0.48, heel=0.2, duty=0.30, frames=14,
     )
     if kind == "bird":
         walk = dict(
@@ -324,11 +321,11 @@ def styles_for(kind):
         )
         return walk, run
     if kind == "heavy":
-        human_walk = dict(human_walk, sway=0.55, twist=0.32, lean=0.18, arm=0.42, arm_r=0.42, arm_out=0.28, bob=0.05)
-        human_run = dict(human_run, sway=0.34, twist=0.42, lean=0.32, arm=0.8, arm_r=0.8, arm_out=0.42, elbow=0.7, elbow_r=0.7)
+        human_walk = dict(human_walk, spine_lean=0.06, chest_lean=0.1, neck_lean=0.03, bob=0.06, hand_reach=0.18, arm_drop=0.7)
+        human_run = dict(human_run, spine_lean=0.14, chest_lean=0.22, neck_lean=0.06, hand_reach=0.26, arm_drop=0.52)
     if kind == "short":
-        human_walk = dict(human_walk, lean=0.28, arm=0.48, arm_r=0.7, arm_out=0.22, bob=0.035, frames=14)
-        human_run = dict(human_run, lean=0.42, arm=0.7, arm_r=1.15, arm_out=0.36, elbow_r=1.05, frames=10)
+        human_walk = dict(human_walk, spine_lean=0.06, chest_lean=0.1, neck_lean=0.02, bob=0.045, base_drop=0.1, frames=16, hand_reach=0.14, arm_drop=0.48)
+        human_run = dict(human_run, spine_lean=0.12, chest_lean=0.2, neck_lean=0.05, base_drop=0.12, frames=12, lift=0.32, hand_reach=0.2, arm_drop=0.36)
     return human_walk, human_run
 
 
@@ -479,6 +476,45 @@ def bake_clip(arm, rig, meas, profile, clip, style, speed, travel):
     return score_plant(samples, frames, style["duty"], speed)
 
 
+def tilt_upright(pb, lean):
+    """Tip an upright bone forward without flipping its roll. Positive lean moves the top toward -Y."""
+    bpy.context.view_layer.update()
+    head = pb.head.copy()
+    rest = pb.bone.tail_local - pb.bone.head_local
+    c, s = math.cos(lean), math.sin(lean)
+    direction = Vector((rest.x, rest.y * c - rest.z * s, rest.y * s + rest.z * c))
+    parent = pb.parent.matrix.to_3x3() if pb.parent else Matrix.Identity(3)
+    twist = parent @ pb.bone.matrix_local.to_3x3().col[0].xyz
+    aim_bone(pb, head, head + direction, twist)
+
+
+def apply_arms(arm, phase, style):
+    """Bent arms swinging in the sagittal plane, opposite the legs."""
+    swing = -math.cos(math.tau * (phase - 0.375))
+    reach = style["hand_reach"]
+    drop = style["arm_drop"]
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        upper = arm.pose.bones[f"upper_arm.{side}"]
+        lower = arm.pose.bones[f"lower_arm.{side}"]
+        hand = arm.pose.bones[f"hand.{side}"]
+        bpy.context.view_layer.update()
+        shoulder = upper.head.copy()
+        arm_swing = swing if side == "L" else -swing
+        target = Vector((
+            shoulder.x + sign * 0.05,
+            shoulder.y - reach * arm_swing,
+            shoulder.z - drop,
+        ))
+        pole = Vector((shoulder.x + sign * 0.5, shoulder.y + 0.02, shoulder.z - 0.2))
+        elbow, target = solve_two_bone(shoulder, target, upper.bone.length, lower.bone.length, pole)
+        aim_bone(upper, shoulder, elbow, Vector((sign, 0.0, 0.0)))
+        bpy.context.view_layer.update()
+        aim_bone(lower, upper.tail.copy(), target, Vector((sign, 0.0, 0.0)))
+        bpy.context.view_layer.update()
+        wrist = lower.tail.copy()
+        aim_bone(hand, wrist, wrist + Vector((sign * 0.02, -0.06, -0.05)), Vector((sign, 0.0, 0.0)))
+
+
 def pose_frame(arm, rig, meas, profile, style, phase, travel):
     for pb in arm.pose.bones:
         pb.rotation_euler = (0.0, 0.0, 0.0)
@@ -504,6 +540,18 @@ def pose_frame(arm, rig, meas, profile, style, phase, travel):
         loc[side[0]] += side[1] * shift
         hip.location = loc
     bpy.context.view_layer.update()
+    if profile["kind"] != "bird":
+        wave = math.cos(4.0 * math.pi * (phase - 0.125))
+        flex = style["flex"] * wave
+        tilt_upright(arm.pose.bones["spine"], style["spine_lean"] + flex * 0.4)
+        bpy.context.view_layer.update()
+        tilt_upright(arm.pose.bones["chest"], style["chest_lean"] + flex)
+        bpy.context.view_layer.update()
+        tilt_upright(arm.pose.bones["neck"], style["neck_lean"] + flex * 0.25)
+        bpy.context.view_layer.update()
+        tilt_upright(arm.pose.bones["head"], style["neck_lean"] * 0.35)
+        bpy.context.view_layer.update()
+        apply_arms(arm, phase, style)
     pole_y = profile["pole_y"]
     for side, sign in (("L", 1.0), ("R", -1.0)):
         # Right leg is half a cycle later.
@@ -582,7 +630,6 @@ def render_sheets(name):
     views = {
         "side": Vector((4.2, 0.15, 1.15 if name != "bristle" else 0.75)),
         "threeq": Vector((2.5, -3.1, 1.35 if name != "bristle" else 0.95)),
-        "front": Vector((0.0, -4.4, 1.05 if name != "bristle" else 0.7)),
     }
     target_z = 1.0 if name != "bristle" else 0.62
     out_root = os.path.join(ART, name)

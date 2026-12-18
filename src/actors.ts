@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { buildLocomotionClips } from './motions';
 
 export const CHAR_IDS = ['outrunner', 'plainswalker', 'bristle', 'strider'] as const;
 export type CharId = (typeof CHAR_IDS)[number];
-export type ClipName = 'idle' | 'walk' | 'run' | 'attack' | 'hit';
-export const CLIP_NAMES: ClipName[] = ['idle', 'walk', 'run', 'attack', 'hit'];
+export type ClipName = 'idle' | 'walk' | 'run' | 'attack' | 'hit' | 'strafe_left' | 'strafe_right' | 'turn_left' | 'turn_right';
+export const CLIP_NAMES: ClipName[] = ['idle', 'walk', 'run', 'attack', 'hit', 'strafe_left', 'strafe_right', 'turn_left', 'turn_right'];
+const BAKED_CLIPS: ClipName[] = ['idle', 'walk', 'run', 'attack', 'hit'];
 
 export const CHAR_LABEL: Record<CharId, string> = {
   outrunner: 'Outrunner',
@@ -73,10 +75,13 @@ export class CharacterVisual {
     model.position.y -= box.min.y;
     this.height = Math.max(0.8, box.max.y - box.min.y);
     this.root.add(model);
+    model.updateMatrixWorld(true);
+    const extra = buildLocomotionClips(model);
     this.mixer = new THREE.AnimationMixer(model);
     const actions = {} as Record<ClipName, THREE.AnimationAction>;
     for (const name of CLIP_NAMES) {
-      const clip = clipByName(template.clips, name);
+      const clip = extra[name] ?? (BAKED_CLIPS.includes(name) ? clipByName(template.clips, name) : undefined);
+      if (!clip) throw new Error(`Character is missing the ${name} clip`);
       const action = this.mixer.clipAction(clip);
       action.enabled = true;
       action.play();
@@ -100,7 +105,7 @@ export class CharacterVisual {
   }
 
   /**
-   * Local body only. Crossfades idle, walk, and run.
+   * Local body only. Crossfades idle, walk, run, strafe, and turn.
    * `timeScale` speeds the same clip (jog vs sprint) without restarting it.
    */
   updateLocal(dt: number, desired: ClipName, timeScale = 1): void {

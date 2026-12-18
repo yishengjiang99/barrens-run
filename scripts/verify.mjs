@@ -143,6 +143,12 @@ try {
   console.log('saved menu screenshot');
   const desktopTouch = await page.evaluate(() => document.body.classList.contains('touch'));
   check(!desktopTouch, 'a mouse desktop does not show the touch HUD');
+  const motions = await page.evaluate(() => window.__DRYREACH__.motions());
+  for (const row of motions) {
+    for (const clip of ['strafe_left', 'strafe_right', 'turn_left', 'turn_right']) {
+      check(row.clips.includes(clip), `${row.id} has ${clip}`);
+    }
+  }
 
   await page.click('#enter');
   await page.waitForFunction(() => window.__DRYREACH__.mode === 'play', null, { timeout: 10000 });
@@ -235,6 +241,62 @@ try {
   check(proofD.ndcAfter.x > proofD.ndcBefore.x + 0.01, `D strafes right on screen (NDC x ${proofD.ndcBefore.x.toFixed(3)} -> ${proofD.ndcAfter.x.toFixed(3)})`);
   await page.keyboard.up('KeyW');
 
+  await page.evaluate(() => window.__DRYREACH__.teleport(12, 6, 0));
+  await page.waitForTimeout(200);
+  const strafeFace0 = await page.evaluate(() => window.__DRYREACH__.facing);
+  const beforePureA = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.down('KeyA');
+  await page.waitForFunction(() => {
+    const s = window.__DRYREACH__.animState();
+    return s.locomotion === 'strafe_left' && s.clip === 'strafe_left';
+  }, null, { timeout: 4000 });
+  const poseStrafeA = await page.evaluate(() => ({ pose: window.__DRYREACH__.poseSample(), time: window.__DRYREACH__.animState().time }));
+  await page.waitForFunction((start) => {
+    const time = window.__DRYREACH__.animState().time;
+    const dur = window.__DRYREACH__.animState().duration || 1;
+    let delta = time - start;
+    if (delta < -dur * 0.5) delta += dur;
+    return delta > 0.08;
+  }, poseStrafeA.time, { timeout: 4000 });
+  const poseStrafeB = await page.evaluate(() => window.__DRYREACH__.poseSample());
+  let strafePose = 0;
+  const strafeN = Math.min(poseStrafeA.pose.length, poseStrafeB.length);
+  for (let i = 0; i < strafeN; i++) strafePose = Math.max(strafePose, Math.abs(poseStrafeA.pose[i] - poseStrafeB[i]));
+  await page.keyboard.up('KeyA');
+  const pureA = await page.evaluate((before) => {
+    const after = window.__DRYREACH__.position();
+    const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
+    const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
+    return {
+      facing: window.__DRYREACH__.facing,
+      body: window.__DRYREACH__.bodyYaw,
+      ndcBefore,
+      ndcAfter,
+    };
+  }, beforePureA);
+  console.log('pure A', pureA, 'pose', strafePose);
+  check(pureA.ndcAfter.x < pureA.ndcBefore.x - 0.01, `A alone moves screen-left (NDC x ${pureA.ndcBefore.x.toFixed(3)} -> ${pureA.ndcAfter.x.toFixed(3)})`);
+  const faceTurn = Math.atan2(Math.sin(pureA.facing - strafeFace0), Math.cos(pureA.facing - strafeFace0));
+  check(Math.abs(faceTurn) < 0.25, `A keeps facing forward (${strafeFace0.toFixed(3)} -> ${pureA.facing.toFixed(3)})`);
+  check(Math.abs(pureA.body - pureA.facing) < 0.05, 'A body yaw matches facing');
+  check(strafeN >= 9 && strafePose > 0.04, `strafe-left pose plays (delta ${strafePose.toFixed(3)}, samples ${strafeN})`);
+
+  await page.evaluate(() => window.__DRYREACH__.teleport(12, 6, 0));
+  const beforePureD = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.down('KeyD');
+  await page.waitForFunction(() => window.__DRYREACH__.animState().locomotion === 'strafe_right', null, { timeout: 4000 });
+  await page.waitForTimeout(280);
+  await page.keyboard.up('KeyD');
+  const pureD = await page.evaluate((before) => {
+    const after = window.__DRYREACH__.position();
+    const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
+    const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
+    return { facing: window.__DRYREACH__.facing, ndcBefore, ndcAfter };
+  }, beforePureD);
+  console.log('pure D', pureD);
+  check(pureD.ndcAfter.x > pureD.ndcBefore.x + 0.01, `D alone moves screen-right (NDC x ${pureD.ndcBefore.x.toFixed(3)} -> ${pureD.ndcAfter.x.toFixed(3)})`);
+  check(Math.abs(pureD.facing - Math.PI) < 0.25 || Math.abs(pureD.facing + Math.PI) < 0.25, `D keeps facing forward (${pureD.facing.toFixed(3)})`);
+
   await page.evaluate(() => {
     window.__DRYREACH__.setCamYaw(0);
     window.__DRYREACH__.setFacing(Math.PI);
@@ -253,16 +315,33 @@ try {
     window.__DRYREACH__.setCamYaw(0);
     window.__DRYREACH__.setFacing(Math.PI);
   });
-  const beforeSteer = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-  await page.mouse.move(640, 420);
-  await page.mouse.down({ button: 'right' });
-  await page.mouse.move(820, 500, { steps: 8 });
-  await page.mouse.up({ button: 'right' });
-  const afterSteer = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-  console.log('steer', beforeSteer, afterSteer);
+  const beforeSteer = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing, body: window.__DRYREACH__.bodyYaw }));
+  const midSteer = await page.evaluate(async () => {
+    const fire = (type, x, y) => {
+      window.dispatchEvent(new MouseEvent(type, {
+        bubbles: true, cancelable: true, button: 2, buttons: type === 'mouseup' ? 0 : 2, clientX: x, clientY: y,
+      }));
+    };
+    fire('mousedown', 640, 420);
+    for (let i = 1; i <= 6; i++) fire('mousemove', 640 + i * 30, 430);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const mid = {
+      yaw: window.__DRYREACH__.camYaw,
+      facing: window.__DRYREACH__.facing,
+      body: window.__DRYREACH__.bodyYaw,
+      loco: window.__DRYREACH__.animState().locomotion,
+      clip: window.__DRYREACH__.anim,
+    };
+    fire('mouseup', 820, 430);
+    return mid;
+  });
+  const afterSteer = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing, body: window.__DRYREACH__.bodyYaw }));
+  console.log('steer', beforeSteer, midSteer, afterSteer);
   check(Math.abs(afterSteer.yaw - beforeSteer.yaw) > 0.02, `right-drag turns the camera (${beforeSteer.yaw.toFixed(3)} -> ${afterSteer.yaw.toFixed(3)})`);
   check(Math.abs(afterSteer.facing - beforeSteer.facing) > 0.02, `right-drag turns the body (${beforeSteer.facing.toFixed(3)} -> ${afterSteer.facing.toFixed(3)})`);
+  check(Math.abs(afterSteer.body - beforeSteer.body) > 0.02, `right-drag turns rotation.y while standing (${beforeSteer.body.toFixed(3)} -> ${afterSteer.body.toFixed(3)})`);
   check(Math.sign(afterSteer.yaw - beforeSteer.yaw) === Math.sign(afterSteer.facing - beforeSteer.facing), 'right-drag turns camera and body the same way');
+  check(midSteer.loco === 'turn_right' && midSteer.clip === 'turn_right', `right-drag plays turn-right while standing (${midSteer.loco}/${midSteer.clip})`);
 
   await page.evaluate(() => {
     window.__DRYREACH__.teleport(30, 10, 0);
@@ -803,20 +882,22 @@ try {
         view.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t] }));
       }
     });
-    await p.waitForTimeout(400);
-    const y0 = await p.evaluate(() => window.__DRYREACH__.position().y);
-    await p.evaluate(() => {
+    await p.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    const jumped = await p.evaluate(async () => {
+      const y0 = window.__DRYREACH__.position().y;
       const el = document.getElementById('btn-jump');
       const r = el.getBoundingClientRect();
       const t = new Touch({ identifier: 3, target: el, clientX: r.left + 8, clientY: r.top + 8, pageX: r.left + 8, pageY: r.top + 8, screenX: r.left + 8, screenY: r.top + 8 });
       el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+      let y1 = y0;
+      for (let i = 0; i < 45; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        y1 = Math.max(y1, window.__DRYREACH__.position().y);
+        if (y1 > y0 + 0.15) break;
+      }
+      return { y0, y1 };
     });
-    let y1 = y0;
-    for (let i = 0; i < 20; i++) {
-      await p.waitForTimeout(50);
-      y1 = Math.max(y1, await p.evaluate(() => window.__DRYREACH__.position().y));
-    }
-    check(y1 > y0 + 0.15, `${label} jump rises (${y0.toFixed(2)} -> ${y1.toFixed(2)})`);
+    check(jumped.y1 > jumped.y0 + 0.15, `${label} jump rises (${jumped.y0.toFixed(2)} -> ${jumped.y1.toFixed(2)})`);
     const struck = await p.evaluate(async () => {
       const el = document.getElementById('btn-attack');
       const r = el.getBoundingClientRect();

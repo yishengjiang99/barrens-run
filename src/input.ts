@@ -60,13 +60,32 @@ export class Input {
       this.lookId = null;
       this.press.clear();
     });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    const swallowMenu = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea')) return;
+      e.preventDefault();
+    };
+    canvas.addEventListener('contextmenu', swallowMenu);
+    window.addEventListener('contextmenu', swallowMenu);
     window.addEventListener('mousedown', (e) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest?.('#menu, #touch, button, input, a, label')) return;
       this.onMouseDown(e);
     });
-    window.addEventListener('mousemove', (e) => this.onMouseMove(e));
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') {
+        this.enableTouch();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('#menu, #touch, button, input, a, label')) return;
+      this.onMouseDown(e);
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      this.noteLook(e.clientX, e.clientY, e.buttons);
+    });
+    window.addEventListener('mousemove', (e) => this.noteLook(e.clientX, e.clientY, e.buttons));
     window.addEventListener('mouseup', (e) => this.onMouseUp(e));
     canvas.addEventListener('wheel', (e) => {
       if (this.coarse) return;
@@ -79,8 +98,10 @@ export class Input {
   /** Desktop no longer captures the cursor. Touch never could. */
   requestLock(): void {}
 
-  private onMouseDown(e: MouseEvent): void {
-    if (this.coarse || (e.button !== 0 && e.button !== 2)) return;
+  private onMouseDown(e: MouseEvent | PointerEvent): void {
+    if (e.button !== 0 && e.button !== 2) return;
+    // A touch screen still has a mouse. Right-drag must steer even then.
+    if (this.coarse && e.button !== 2) return;
     if (e.button === 0) this.lmb = true;
     if (e.button === 2) this.rmb = true;
     const otherDown = e.button === 0 ? this.press.has(2) : this.press.has(0);
@@ -97,17 +118,32 @@ export class Input {
     this.lastClient = { x: e.clientX, y: e.clientY, valid: true };
   }
 
-  private onMouseMove(e: MouseEvent): void {
-    if (this.coarse || !this.lastClient.valid || (!this.lmb && !this.rmb)) return;
-    const dx = e.clientX - this.lastClient.x;
-    const dy = e.clientY - this.lastClient.y;
-    this.lastClient = { x: e.clientX, y: e.clientY, valid: true };
+  /**
+   * Pointer and mouse both report one drag. The second event shares the
+   * same client point, so it adds no extra yaw. `buttons & 2` keeps a
+   * right-drag steering even when the right-button down was swallowed.
+   */
+  private noteLook(x: number, y: number, buttons: number): void {
+    const right = (buttons & 2) !== 0;
+    const left = (buttons & 1) !== 0;
+    if (right) this.rmb = true;
+    if (left && !this.coarse) this.lmb = true;
+    if (this.coarse && !right && !this.rmb) return;
+    if (!this.lastClient.valid) {
+      if (left || right || this.lmb || this.rmb) this.lastClient = { x, y, valid: true };
+      return;
+    }
+    if (!left && !right && !this.lmb && !this.rmb) return;
+    const dx = x - this.lastClient.x;
+    const dy = y - this.lastClient.y;
+    this.lastClient = { x, y, valid: true };
+    if (dx === 0 && dy === 0) return;
     let dragging = false;
     for (const press of this.press.values()) {
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) press.dragged = true;
+      if (Math.hypot(x - press.x, y - press.y) > 4) press.dragged = true;
       if (press.dragged) dragging = true;
     }
-    if (dragging) {
+    if (dragging || this.press.size === 0) {
       this.lookDx += dx;
       this.lookDy += dy;
     }
@@ -243,10 +279,6 @@ export class Input {
     press(jump, 'jumpQueued');
     press(attack, 'attackQueued');
     press(use, 'interactQueued');
-
-    window.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') this.enableTouch();
-    });
 
     window.addEventListener('touchstart', (e) => {
       this.enableTouch();

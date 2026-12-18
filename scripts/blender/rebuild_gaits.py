@@ -280,8 +280,8 @@ def upper_spec(kind, phase, style, gear):
     if "spear" in gear:
         spec["spear"] = {"forward": 0.06 * math.sin(w - 0.7)}
     if "cloak" in gear:
-        # A small lag. A big swing reads as a staff stuck out from the back.
-        spec["cloak"] = {"forward": 0.05 * math.sin(w - 0.8)}
+        # The cloak is placed afterwards. Leaving it on the chest makes the
+        # chest roll swing the hide around to the front, through the legs.
         spec["horn.L"] = {"side": 0.03 * math.sin(w - 0.4)}
         spec["horn.R"] = {"side": -0.03 * math.sin(w - 0.4)}
     if "quill" in gear:
@@ -457,7 +457,7 @@ def bake_clip(arm, rig, meas, profile, clip, style, speed, travel):
             pb.rotation_euler = euler
             prev[pb.name] = euler
             pb.keyframe_insert("rotation_euler", frame=frame)
-            if pb.name in ("hips", "pelvis", "root"):
+            if pb.name in ("hips", "pelvis", "root", "cloak"):
                 pb.keyframe_insert("location", frame=frame)
         foot_l = arm.pose.bones["foot.L"].head.copy()
         foot_r = arm.pose.bones["foot.R"].head.copy()
@@ -568,6 +568,39 @@ def pose_frame(arm, rig, meas, profile, style, phase, travel):
             pole = Vector((sign * meas.thigh_x, pole_y * 1.1, meas.hip_z * 0.72))
         apply_ik_leg(arm, side, ankle, pole, meas)
         apply_foot(arm, side, pitch, meas.foot_len)
+    if "cloak" in profile["gear"]:
+        hang_cloak(arm)
+
+
+def hang_cloak(arm):
+    """Hang the hide behind the stride.
+
+    Aiming the chest rolls that bone 180 degrees. The cloak is parented to
+    the chest, so the roll carries the whole hide around to the front, and
+    from the side it reads as a staff the legs walk through. The body pose
+    stays as it is. Only the cloak moves: back onto the shoulders, tipped
+    behind the feet, still wide enough to read as a carried cloak.
+    """
+    cloak = arm.pose.bones.get("cloak")
+    chest = arm.pose.bones.get("chest")
+    if cloak is None or chest is None:
+        return
+    bpy.context.view_layer.update()
+    y_axis = chest.matrix.to_3x3().col[1].xyz.normalized()
+    x_axis = Vector((1.0, 0.0, 0.0)) - y_axis * Vector((1.0, 0.0, 0.0)).dot(y_axis)
+    if x_axis.length < 1e-5:
+        x_axis = Vector((0.0, 1.0, 0.0))
+    x_axis.normalize()
+    z_axis = x_axis.cross(y_axis).normalized()
+    frame = Matrix((x_axis, y_axis, z_axis)).transposed()
+    # Chest-local: +Y is up the bone, -Z is behind the body.
+    head = chest.head + frame @ Vector((0.0, 0.22, -0.30))
+    rest = cloak.bone.matrix_local.to_3x3()
+    tilt = 0.22
+    c, s = math.cos(tilt), math.sin(tilt)
+    local_tilt = Matrix(((1.0, 0.0, 0.0), (0.0, c, -s), (0.0, s, c)))
+    rot = frame @ local_tilt @ frame.inverted() @ rest
+    cloak.matrix = Matrix.Translation(head) @ rot.to_4x4()
 
 
 def score_plant(samples, frames, duty, speed):

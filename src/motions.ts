@@ -220,19 +220,35 @@ export function buildLocomotionClips(model: THREE.Object3D): Partial<Record<Clip
     turn_left: clipFromPoses('turn_left', 0.58, turnL, maps, rests),
     turn_right: clipFromPoses('turn_right', 0.58, turnR, maps, rests),
   };
-  // Plainswalker's hide hangs just behind the hips. A turn plants a foot
-  // back through that hem. Tip the cloak on its own local X so it trails
-  // behind the stride. Walk and run already key this in the exported clip.
-  const cloak = findBone(model, 'cloak');
-  if (cloak) {
-    const hang = cloak.quaternion.clone().multiply(
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.4),
-    );
-    for (const clip of Object.values(clips)) {
-      if (!clip) continue;
-      const values = [hang.x, hang.y, hang.z, hang.w, hang.x, hang.y, hang.z, hang.w];
-      clip.tracks.push(new THREE.QuaternionKeyframeTrack('cloak.quaternion', [0, clip.duration], values));
-    }
-  }
+  // The hide hangs down the back. A turn plants a foot through a hem that
+  // sits still, so the lower bone lags behind the step. The upper bone
+  // barely moves, or the cloak tips out into a board.
+  hangHide(clips, findBone(model, 'cloak'), -0.05, 0.03, 0.4);
+  hangHide(clips, findBone(model, 'cloak2'), -0.22, 0.12, 1.15);
   return clips;
+}
+
+function hangHide(
+  clips: Partial<Record<ClipName, THREE.AnimationClip>>,
+  bone: THREE.Bone | null,
+  base: number,
+  amp: number,
+  delay: number,
+): void {
+  if (!bone) return;
+  const axis = new THREE.Vector3(1, 0, 0);
+  for (const clip of Object.values(clips)) {
+    if (!clip) continue;
+    const steps = 9;
+    const times: number[] = [];
+    const values: number[] = [];
+    for (let i = 0; i < steps; i++) {
+      const phase = i / (steps - 1);
+      times.push(clip.duration * phase);
+      const angle = base + amp * Math.sin(phase * Math.PI * 2 - delay);
+      const q = bone.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, angle));
+      values.push(q.x, q.y, q.z, q.w);
+    }
+    clip.tracks.push(new THREE.QuaternionKeyframeTrack(`${bone.name}.quaternion`, times, values));
+  }
 }

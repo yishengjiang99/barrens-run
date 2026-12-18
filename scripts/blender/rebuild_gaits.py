@@ -341,6 +341,8 @@ def bake_character(name):
     profile = PROFILES[name]
     arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     mesh = bpy.data.objects["Body"]
+    if "cloak" in profile["gear"]:
+        ensure_cloak_hem(arm, mesh)
     bc.set_mode(arm, "POSE")
     arm.data.pose_position = "POSE"
     for pb in arm.pose.bones:
@@ -391,7 +393,14 @@ def bake_character(name):
             # The leg could not cover that much ground, so take quicker steps.
             frames = max(8, int(round(frames * report["stance_v"] / speed)))
         reports[clip] = report
+    if "cloak" in profile["gear"]:
+        sway_idle_hem(arm)
+        report_cloak_clearance(arm, mesh)
     # Put the pose back so the file opens on the passing pose of the walk.
+    if arm.animation_data:
+        walk = bpy.data.actions.get("walk")
+        if walk:
+            arm.animation_data.action = walk
     bpy.context.scene.frame_set(1)
     blend_path = os.path.join(bc.BLEND_DIR, f"{name}.blend")
     glb_path = os.path.join(MODEL_DIR, f"{name}.glb")
@@ -457,7 +466,7 @@ def bake_clip(arm, rig, meas, profile, clip, style, speed, travel):
             pb.rotation_euler = euler
             prev[pb.name] = euler
             pb.keyframe_insert("rotation_euler", frame=frame)
-            if pb.name in ("hips", "pelvis", "root", "cloak"):
+            if pb.name in ("hips", "pelvis", "root", "cloak", "cloak2"):
                 pb.keyframe_insert("location", frame=frame)
         foot_l = arm.pose.bones["foot.L"].head.copy()
         foot_r = arm.pose.bones["foot.R"].head.copy()
@@ -569,38 +578,251 @@ def pose_frame(arm, rig, meas, profile, style, phase, travel):
         apply_ik_leg(arm, side, ankle, pole, meas)
         apply_foot(arm, side, pitch, meas.foot_len)
     if "cloak" in profile["gear"]:
-        hang_cloak(arm)
+        hang_cloak(arm, phase)
 
 
-def hang_cloak(arm):
-    """Hang the hide behind the stride.
+def ensure_cloak_hem(arm, mesh):
+    """Split the lower hide onto its own bone and give the hem a soft rest drape.
 
-    Aiming the chest rolls that bone 180 degrees. The cloak is parented to
-    the chest, so the roll carries the whole hide around to the front, and
-    from the side it reads as a staff the legs walk through. The body pose
-    stays as it is. Only the cloak moves: back onto the shoulders, tipped
-    behind the feet, still wide enough to read as a carried cloak.
+    One bone can only tip the whole sheet. A second bone lets the hem lag
+    while the shoulders stay close to the back.
+    """
+    if "cloak" not in arm.data.bones:
+        return
+    if "cloak2" not in arm.data.bones:
+        bc.set_mode(arm, "EDIT")
+        bones = arm.data.edit_bones
+        eb = bones.new("cloak2")
+        eb.head = (0.0, 0.30, 1.18)
+        eb.tail = (0.0, 0.48, 0.50)
+        eb.parent = bones["cloak"]
+        eb.use_connect = False
+        eb.use_deform = True
+        try:
+            eb.align_roll(Vector((0.0, -1.0, 0.0)))
+        except Exception:
+            pass
+        bc.set_mode(arm, "OBJECT")
+        log("  added cloak2")
+    cloak = mesh.vertex_groups.get("cloak")
+    cloak2 = mesh.vertex_groups.get("cloak2")
+    if cloak is None:
+        return
+    if cloak2 is None:
+        cloak2 = mesh.vertex_groups.new(name="cloak2")
+    if not mesh.get("cloak_split"):
+        stored = []
+        for v in mesh.data.vertices:
+            weight = 0.0
+            for g in v.groups:
+                if g.group == cloak.index:
+                    weight = g.weight
+                    break
+            stored.append(weight)
+        for index, weight in enumerate(stored):
+            if weight < 0.02:
+                continue
+            z = mesh.data.vertices[index].co.z
+            # 0 at the shoulders, 1 at the hem.
+            t = clamp((1.28 - z) / 0.46, 0.0, 1.0)
+            t = t * t * (3.0 - 2.0 * t)
+            cloak.add([index], weight * (1.0 - t), "REPLACE")
+            cloak2.add([index], weight * t, "REPLACE")
+        mesh["cloak_split"] = 1
+        log("  split cloak weights onto cloak2")
+    if not mesh.get("cloak_curve"):
+        # A few degrees of rest bend, so the hide is not a flat triangle
+        # even before the hem starts to swing.
+        pivot = Vector((0.0, 0.30, 1.18))
+        moved = 0
+        for v in mesh.data.vertices:
+            if v.co.z > 1.32:
+                continue
+            weight = 0.0
+            for g in v.groups:
+                if g.group == cloak.index or g.group == cloak2.index:
+                    weight += g.weight
+            if weight < 0.2:
+                continue
+            rel = v.co - pivot
+            amount = clamp((1.22 - v.co.z) / 0.75, 0.0, 1.0) * 0.14
+            c, s = math.cos(amount), math.sin(amount)
+            y = rel.y * c - rel.z * s
+            z = rel.y * s + rel.z * c
+            v.co = pivot + Vector((rel.x, y, z))
+            moved += 1
+        mesh["cloak_curve"] = 1
+        mesh.data.update()
+        log(f"  curved {moved} cloak verts")
+    if not mesh.get("cloak_setback"):
+        # The side edges of the sheet pass through the hips. Shift the
+        # hanging part straight back so it stays vertical and clears them.
+        moved = 0
+        for v in mesh.data.vertices:
+            weight = 0.0
+            for g in v.groups:
+                if g.group == cloak.index or g.group == cloak2.index:
+                    weight += g.weight
+            if weight < 0.2 or v.co.z > 1.48:
+                continue
+            t = clamp((1.48 - v.co.z) / 0.22, 0.0, 1.0)
+            v.co.y += 0.14 * t
+            moved += 1
+        mesh["cloak_setback"] = 1
+        mesh.data.update()
+        log(f"  set cloak back on {moved} verts")
+
+
+def _unrolled_chest(chest):
+    """Chest aim rolls 180 degrees. Rebuild a frame that keeps the lean and faces +X left."""
+    y_axis = chest.matrix.to_3x3().col[1].xyz.normalized()
+    x_axis = Vector((1.0, 0.0, 0.0)) - y_axis * y_axis.x
+    if x_axis.length < 1e-5:
+        x_axis = Vector((0.0, 1.0, 0.0))
+    x_axis.normalize()
+    z_axis = x_axis.cross(y_axis).normalized()
+    return Matrix((x_axis, y_axis, z_axis)).transposed()
+
+
+def _pitch_back(rest, bend, sway):
+    """Pitch a bind orientation further behind (+Y) and a little to the side."""
+    c, s = math.cos(bend), math.sin(bend)
+    pitch = Matrix(((1.0, 0.0, 0.0), (0.0, c, -s), (0.0, s, c)))
+    c2, s2 = math.cos(sway), math.sin(sway)
+    yaw = Matrix(((c2, -s2, 0.0), (s2, c2, 0.0), (0.0, 0.0, 1.0)))
+    return yaw @ pitch @ rest
+
+
+def hang_cloak(arm, phase):
+    """Drape the hide down the back, with the hem lagging the hips.
+
+    The chest roll would swing the sheet around to the front. This puts it
+    back on the shoulders, nearly vertical, and bends only the lower bone.
+    The hem trails a little and arrives late. It does not stick out as a board.
     """
     cloak = arm.pose.bones.get("cloak")
     chest = arm.pose.bones.get("chest")
     if cloak is None or chest is None:
         return
     bpy.context.view_layer.update()
-    y_axis = chest.matrix.to_3x3().col[1].xyz.normalized()
-    x_axis = Vector((1.0, 0.0, 0.0)) - y_axis * Vector((1.0, 0.0, 0.0)).dot(y_axis)
-    if x_axis.length < 1e-5:
-        x_axis = Vector((0.0, 1.0, 0.0))
-    x_axis.normalize()
-    z_axis = x_axis.cross(y_axis).normalized()
-    frame = Matrix((x_axis, y_axis, z_axis)).transposed()
-    # Chest-local: +Y is up the bone, -Z is behind the body.
-    head = chest.head + frame @ Vector((0.0, 0.22, -0.30))
-    rest = cloak.bone.matrix_local.to_3x3()
-    tilt = 0.22
-    c, s = math.cos(tilt), math.sin(tilt)
-    local_tilt = Matrix(((1.0, 0.0, 0.0), (0.0, c, -s), (0.0, s, c)))
-    rot = frame @ local_tilt @ frame.inverted() @ rest
-    cloak.matrix = Matrix.Translation(head) @ rot.to_4x4()
+    frame = _unrolled_chest(chest)
+    # Rest attachment on the unrolled chest: close to the shoulders, just behind them.
+    head = chest.head + frame @ Vector((0.0, 0.22, -0.14))
+    lead = math.sin(math.tau * phase - 0.35)
+    tilt = 0.03 + 0.035 * lead
+    cloak.matrix = Matrix.Translation(head) @ _pitch_back(cloak.bone.matrix_local.to_3x3(), tilt, 0.02 * lead).to_4x4()
+    hem = arm.pose.bones.get("cloak2")
+    if hem is None:
+        return
+    bpy.context.view_layer.update()
+    lag = math.sin(math.tau * phase - 1.15)
+    side = math.sin(math.tau * phase - 1.55)
+    # The hem folds. The shoulders do not. A small range still looks like a board.
+    bend = 0.06 + 0.28 * lag
+    hem_head = hem.head.copy()
+    hem.matrix = Matrix.Translation(hem_head) @ _pitch_back(hem.bone.matrix_local.to_3x3(), bend, 0.18 * side).to_4x4()
+
+
+def sway_idle_hem(arm):
+    """A slow hem sway on the standing clip. The upper hide keeps its own idle keys."""
+    action = bpy.data.actions.get("idle")
+    hem = arm.pose.bones.get("cloak2")
+    if action is None or hem is None:
+        return
+    for fc in list(action.fcurves):
+        if "cloak2" in fc.data_path:
+            action.fcurves.remove(fc)
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    arm.animation_data.action = action
+    start = int(action.frame_range[0])
+    end = int(action.frame_range[1])
+    span = max(1, end - start)
+    prev = (0.0, 0.0, 0.0)
+    for frame in range(start, end + 1):
+        phase = ((frame - start) % span) / float(span)
+        # Local +X swings the hem forward, into the calves. Keep the sway behind.
+        bend = -0.10 + 0.05 * math.sin(math.tau * phase)
+        side = 0.045 * math.sin(math.tau * phase - 0.7)
+        euler = unwrap_euler(prev, (bend, 0.0, side))
+        prev = euler
+        bpy.context.scene.frame_set(frame)
+        hem.rotation_mode = "XYZ"
+        hem.rotation_euler = euler
+        hem.location = (0.0, 0.0, 0.0)
+        hem.keyframe_insert("rotation_euler", frame=frame)
+        hem.keyframe_insert("location", frame=frame)
+    for fc in action.fcurves:
+        if "cloak2" not in fc.data_path:
+            continue
+        for kp in fc.keyframe_points:
+            kp.interpolation = "LINEAR"
+        fc.update()
+    log("  idle hem sway")
+
+
+def report_cloak_clearance(arm, mesh):
+    cloak_ids = []
+    leg_ids = []
+    arm_ids = []
+    cloak_groups = set()
+    leg_groups = set()
+    arm_groups = set()
+    for group in mesh.vertex_groups:
+        if group.name in ("cloak", "cloak2"):
+            cloak_groups.add(group.index)
+        elif group.name.startswith(("thigh", "shin", "foot")):
+            leg_groups.add(group.index)
+        elif "arm" in group.name or group.name.startswith(("hand", "shoulder")):
+            arm_groups.add(group.index)
+
+    def dominant(v):
+        if not v.groups:
+            return None
+        return max(v.groups, key=lambda g: g.weight).group
+
+    for v in mesh.data.vertices:
+        g = dominant(v)
+        if g in cloak_groups:
+            cloak_ids.append(v.index)
+        elif g in leg_groups:
+            leg_ids.append(v.index)
+        elif g in arm_groups:
+            arm_ids.append(v.index)
+
+    def coords(ids):
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev = mesh.evaluated_get(deps)
+        mw = ev.matrix_world
+        me = ev.to_mesh()
+        out = [mw @ me.vertices[i].co for i in ids]
+        ev.to_mesh_clear()
+        return out
+
+    def minsep(a, b):
+        best = 1e9
+        for p in a:
+            for q in b:
+                d = (p - q).length
+                if d < best:
+                    best = d
+        return best
+
+    for clip in ("walk", "run", "idle"):
+        action = bpy.data.actions.get(clip)
+        if action is None:
+            continue
+        arm.animation_data.action = action
+        start, end = int(action.frame_range[0]), int(action.frame_range[1])
+        worst_leg = 1e9
+        worst_arm = 1e9
+        for frame in range(start, end):
+            bpy.context.scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            cloak = coords(cloak_ids)
+            worst_leg = min(worst_leg, minsep(cloak, coords(leg_ids)))
+            worst_arm = min(worst_arm, minsep(cloak, coords(arm_ids)))
+        log(f"  clearance {clip}: legs {worst_leg:.3f} arms {worst_arm:.3f}")
 
 
 def score_plant(samples, frames, duty, speed):

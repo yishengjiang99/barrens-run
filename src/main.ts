@@ -48,10 +48,10 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
 const scene = new THREE.Scene();
 scene.background = null;
-scene.fog = new THREE.Fog(0xc4623a, 52, 235);
-scene.add(new THREE.HemisphereLight(0xffe6c2, 0x9a4630, 0.9));
-scene.add(new THREE.AmbientLight(0xffd2a8, 0.22));
-const sun = new THREE.DirectionalLight(0xffc98a, 3.8);
+scene.fog = new THREE.Fog(0xe0b56a, 52, 235);
+scene.add(new THREE.HemisphereLight(0xfff4e0, 0xd4b483, 0.9));
+scene.add(new THREE.AmbientLight(0xffe8c4, 0.22));
+const sun = new THREE.DirectionalLight(0xffe2a8, 3.6);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1536, 1536);
 sun.shadow.camera.near = 0.5;
@@ -1014,13 +1014,24 @@ function renderPreviews(dt: number): void {
     else preview.visual.updateLocal(dt, 'idle');
     const rect = preview.el.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) continue;
-    const x = Math.floor(rect.left);
-    const y = Math.floor(h - rect.bottom);
-    const rw = Math.max(1, Math.floor(rect.width));
-    const rh = Math.max(1, Math.floor(rect.height));
-    renderer.setViewport(x, y, rw, rh);
-    renderer.setScissor(x, y, rw, rh);
-    renderer.setClearColor(0x3a1814, 1);
+    // Viewport is the full card, including the part that has scrolled off.
+    // Scissor is only the on-screen slice, so the portrait stays put in the card.
+    const top = Math.max(0, rect.top);
+    const bottom = Math.min(h, rect.bottom);
+    const left = Math.max(0, rect.left);
+    const right = Math.min(w, rect.right);
+    if (bottom - top < 2 || right - left < 2) continue;
+    const vx = Math.floor(rect.left);
+    const vy = Math.floor(h - rect.bottom);
+    const vw = Math.max(1, Math.floor(rect.width));
+    const vh = Math.max(1, Math.floor(rect.height));
+    const sx = Math.floor(left);
+    const sy = Math.floor(h - bottom);
+    const sw = Math.max(1, Math.floor(right - left));
+    const sh = Math.max(1, Math.floor(bottom - top));
+    renderer.setViewport(vx, vy, vw, vh);
+    renderer.setScissor(sx, sy, sw, sh);
+    renderer.setClearColor(0xd7c4a2, 1);
     renderer.clear(true, true, true);
     preview.camera.aspect = rect.width / rect.height;
     preview.camera.updateProjectionMatrix();
@@ -1033,7 +1044,7 @@ function renderGame(): void {
   renderer.autoClear = true;
   renderer.setScissorTest(false);
   renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
-  renderer.setClearColor(0xb85a38, 1);
+  renderer.setClearColor(0xd4a15c, 1);
   renderer.render(scene, camera);
   drawCalls = renderer.info.render.calls;
   drawMap();
@@ -1101,18 +1112,18 @@ function setupPreviews(loaded: Record<CharId, RigTemplate>): void {
     const el = document.querySelector<HTMLElement>(`[data-preview="${id}"]`);
     if (!el) continue;
     const previewScene = new THREE.Scene();
-    previewScene.add(new THREE.HemisphereLight(0xffe0b8, 0x6a3024, 1.1));
-    const key = new THREE.DirectionalLight(0xffd2a0, 2.4);
-    key.position.set(2.2, 3.2, 2.4);
+    previewScene.add(new THREE.HemisphereLight(0xd5e4f2, 0xe6c48a, 1.15));
+    const key = new THREE.DirectionalLight(0xfff6e8, 2.7);
+    key.position.set(2.2, 3.4, 2.6);
     previewScene.add(key);
-    const fill = new THREE.DirectionalLight(0xc46a48, 0.8);
-    fill.position.set(-2, 1.5, -1);
+    const fill = new THREE.DirectionalLight(0xb7c8dc, 0.85);
+    fill.position.set(-2.4, 1.8, -1.2);
     previewScene.add(fill);
     const body = new CharacterVisual(loaded[id]);
     previewScene.add(body.root);
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(1.3, 20),
-      new THREE.MeshStandardMaterial({ color: 0x6a3828, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: 0xd7c4a4, roughness: 1 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = 0.001;
@@ -1359,7 +1370,9 @@ window.addEventListener('keydown', (e) => {
     syncMute();
   }
 });
-canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+canvas.addEventListener('touchmove', (e) => {
+  if (!document.body.classList.contains('menu-open')) e.preventDefault();
+}, { passive: false });
 window.addEventListener('gesturestart', (e: Event) => e.preventDefault());
 window.addEventListener('gesturechange', (e: Event) => e.preventDefault());
 

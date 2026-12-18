@@ -743,14 +743,14 @@ try {
       const need = (b.id === 'btn-jump' || b.id === 'btn-attack' || b.id === 'btn-use') ? minThumb : 44;
       check(b.shown && b.w >= need && b.h >= need, `${label} ${b.id} is ${Math.round(b.w)}×${Math.round(b.h)}`);
     }
-    const before = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-    const touchResult = await p.evaluate(() => {
+    const touchResult = await p.evaluate(async () => {
       const fire = (el, type, x, y, id, extra = []) => {
         const touches = type === 'touchend' ? extra : [new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y }), ...extra];
         const changed = [new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y })];
         el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches: changed }));
       };
       const view = document.getElementById('view');
+      const before = { ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing };
       const sx = 80;
       const sy = window.innerHeight - 90;
       fire(view, 'touchstart', sx, sy, 1);
@@ -764,17 +764,38 @@ try {
       const ly = window.innerHeight * 0.42;
       fire(view, 'touchstart', lx, ly, 2);
       fire(view, 'touchmove', lx + 90, ly, 2);
-      return { nudge: nudge.sprint, sprint: full.sprint, forward: full.forward, reach };
+      await new Promise((resolve) => {
+        let frames = 0;
+        const step = () => {
+          frames += 1;
+          const pos = window.__DRYREACH__.position();
+          const movedNow = Math.hypot(pos.x - before.x, pos.z - before.z);
+          const turned = Math.abs(window.__DRYREACH__.camYaw - before.yaw) > 0.01;
+          if ((movedNow > 0.15 && turned) || frames >= 45) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+      const after = { ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing };
+      const moved = Math.hypot(after.x - before.x, after.z - before.z);
+      return {
+        nudge: nudge.sprint,
+        sprint: full.sprint,
+        forward: full.forward,
+        reach,
+        moved,
+        yaw0: before.yaw,
+        yaw1: after.yaw,
+        face0: before.facing,
+        face1: after.facing,
+      };
     });
     console.log(label, 'touch', touchResult);
-    await p.waitForTimeout(500);
-    const after = await p.evaluate(() => ({ ...window.__DRYREACH__.position(), yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
-    const moved = Math.hypot(after.x - before.x, after.z - before.z);
-    check(moved > 0.15, `${label} joystick moves (${moved.toFixed(2)} m)`);
+    check(touchResult.moved > 0.15, `${label} joystick moves (${touchResult.moved.toFixed(2)} m)`);
     check(touchResult.sprint && !touchResult.nudge, `${label} outer rim sprints (nudge ${touchResult.nudge}, full ${touchResult.sprint})`);
-    check(Math.abs(after.yaw - before.yaw) > 0.01, `${label} right drag yaws (${before.yaw.toFixed(3)} -> ${after.yaw.toFixed(3)})`);
-    check(Math.abs(after.facing - before.facing) > 0.01, `${label} right drag turns facing (${before.facing.toFixed(3)} -> ${after.facing.toFixed(3)})`);
-    check(Math.sign(after.yaw - before.yaw) === Math.sign(after.facing - before.facing), `${label} look turns camera and body together`);
+    check(Math.abs(touchResult.yaw1 - touchResult.yaw0) > 0.01, `${label} right drag yaws (${touchResult.yaw0.toFixed(3)} -> ${touchResult.yaw1.toFixed(3)})`);
+    check(Math.abs(touchResult.face1 - touchResult.face0) > 0.01, `${label} right drag turns facing (${touchResult.face0.toFixed(3)} -> ${touchResult.face1.toFixed(3)})`);
+    check(Math.sign(touchResult.yaw1 - touchResult.yaw0) === Math.sign(touchResult.face1 - touchResult.face0), `${label} look turns camera and body together`);
     await p.evaluate(() => {
       const view = document.getElementById('view');
       for (const id of [1, 2]) {
@@ -815,6 +836,57 @@ try {
     if (errs.length) console.log(label, errs.slice(0, 6).join('\n'));
     await ctx.close();
   }
+
+  const short = await browser.newContext({
+    viewport: { width: 390, height: 580 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 2,
+  });
+  const shortPage = await short.newPage();
+  const shortErrs = [];
+  track(shortPage, shortErrs);
+  await shortPage.goto(BASE, { waitUntil: 'networkidle' });
+  await waitReady(shortPage);
+  await shortPage.waitForTimeout(500);
+  await shortPage.screenshot({ path: '/opt/cursor/artifacts/menu-after-short.png' });
+  const beforeScroll = await shortPage.evaluate(() => {
+    const menu = document.getElementById('menu');
+    const card = document.querySelector('[data-preview="outrunner"]').getBoundingClientRect();
+    return { scrollH: menu.scrollHeight, clientH: menu.clientHeight, cardTop: card.top };
+  });
+  await shortPage.evaluate(() => document.getElementById('enter').scrollIntoView({ block: 'center' }));
+  await shortPage.waitForTimeout(250);
+  const afterScroll = await shortPage.evaluate(() => {
+    const h = window.innerHeight;
+    const enter = document.getElementById('enter').getBoundingClientRect();
+    const name = document.getElementById('walker-name').getBoundingClientRect();
+    const card = document.querySelector('[data-preview="outrunner"]').getBoundingClientRect();
+    return {
+      nameVisible: name.top >= -1 && name.bottom <= h + 1,
+      enterVisible: enter.top >= -1 && enter.bottom <= h + 1,
+      cardTop: card.top,
+      nameTop: name.top,
+      enterTop: enter.top,
+    };
+  });
+  console.log('short webview', beforeScroll, afterScroll);
+  check(beforeScroll.scrollH > beforeScroll.clientH + 40, 'short menu scrolls');
+  check(afterScroll.nameVisible && afterScroll.enterVisible, `name and enter fit the short webview (${afterScroll.nameTop.toFixed(0)}, ${afterScroll.enterTop.toFixed(0)})`);
+  check(afterScroll.cardTop < beforeScroll.cardTop - 40, `previews follow the menu scroll (${beforeScroll.cardTop.toFixed(0)} -> ${afterScroll.cardTop.toFixed(0)})`);
+  await shortPage.screenshot({ path: '/opt/cursor/artifacts/menu-after-scrolled.png' });
+  const clickable = await shortPage.evaluate(() => {
+    const enter = document.getElementById('enter');
+    const r = enter.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit === enter || enter.contains(hit);
+  });
+  check(clickable, 'enter is the element under the finger');
+  await shortPage.evaluate(() => document.getElementById('menu').scrollTo(0, 180));
+  await shortPage.waitForTimeout(200);
+  await shortPage.screenshot({ path: '/opt/cursor/artifacts/menu-after-midscroll.png' });
+  check(shortErrs.length === 0, `short webview has zero errors (${shortErrs.length})`);
+  await short.close();
 
   await checkHandheld(390, 844, 'phone', 2);
   await checkHandheld(1180, 820, 'ipad', 2);

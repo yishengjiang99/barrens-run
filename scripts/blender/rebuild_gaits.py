@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""Rebuild walk and run on the existing Dryreach armatures, in pose mode.
+
+The old cycles were one sine. The hips rose when the feet were farthest
+apart and sank when the legs passed, so the body had no weight, the run
+never left the ground, and the feet could not stay planted at the speed
+the game actually moves (walk 3.5 m/s, run 7.5 m/s).
+
+This keys every frame from a four-pose cycle (contact, down, passing, up),
+solved with a two-bone IK so the stance foot travels backward at the game
+speed. The cycle starts on the passing pose so it blends out of idle.
+Pose bones are evaluated in pose mode; the exporter is left on POSE so it
+does not sample the rest pose.
+
+Run:
+  blender --background blender/outrunner.blend --python scripts/blender/rebuild_gaits.py -- outrunner
+  blender --background blender/outrunner.blend --python scripts/blender/rebuild_gaits.py -- outrunner --render
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_characters as bc
+
+FPS = 30
+ROOT = bc.ROOT
+MODEL_DIR = bc.MODEL_DIR
+ART = os.environ.get("GAIT_ART", "/opt/cursor/artifacts/gait")
+
+WALK_SPEED = 3.5
+RUN_SPEED = 7.5
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def clamp(v, lo, hi):
+    return max(lo, min(hi, v))
+
+
+def wrap_phase(p):
+    return p % 1.0
+
+
+def smoothstep(u):
+    u = clamp(u, 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
+
+
+def aim_bone(pb, head, target, twist_hint):
+    direction = target - head
+    if direction.length < 1e-6:
+        return
+    y_axis = direction.normalized()
+    x_axis = twist_hint.cross(y_axis)
+    if x_axis.length < 1e-6:
+        x_axis = Vector((0.0, 0.0, 1.0)).cross(y_axis)
+    if x_axis.length < 1e-6:
+        x_axis = Vector((1.0, 0.0, 0.0))
+    x_axis.normalize()
+    z_axis = x_axis.cross(y_axis).normalized()
+    x_axis = y_axis.cross(z_axis).normalized()
+    rot = Matrix((x_axis, y_axis, z_axis)).transposed().to_4x4()
+    pb.matrix = Matrix.Translation(head) @ rot
+
+
+def solve_two_bone(hip, ankle, l1, l2, pole):
+    delta = ankle - hip
+    dist = delta.length
+    if dist < 1e-6:
+        delta = Vector((0.0, -1.0, 0.0))
+        dist = 1.0
+    maxd = max(l1, l2) + min(l1, l2) - 0.008
+    mind = abs(l1 - l2) + 0.008
+    dist = clamp(dist, mind, maxd)
+    ankle = hip + delta.normalized() * dist
+    d = (ankle - hip).normalized()
+    cos_a = clamp((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0)
+    sin_a = math.sqrt(max(0.0, 1.0 - cos_a * cos_a))
+    to_pole = pole - hip
+    proj = to_pole - d * to_pole.dot(d)
+    if proj.length < 1e-6:
+        fallback = Vector((0.0, -1.0, 0.2))
+        proj = fallback - d * fallback.dot(d)
+    bend = proj.normalized()
+    knee = hip + d * (l1 * cos_a) + bend * (l1 * sin_a)
+    return knee, ankle
+
+
+def unwrap_euler(prev, cur):
+    out = []
+    for a, b in zip(prev, cur):
+        while b - a > math.pi:
+            b -= math.tau
+        while a - b > math.pi:
+            b += math.tau
+        out.append(b)
+    return tuple(out)
+
+
+def clear_action(action):
+    for fc in list(action.fcurves):
+        action.fcurves.remove(fc)
+
+
+def bone_len(arm, name):
+    return arm.data.bones[name].length
+
+
+def probe_location(arm, bone, goal):
+    pb = arm.pose.bones[bone]
+    pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    base = pb.head.copy()
+    best = None
+    for axis in range(3):
+        for sign in (1.0, -1.0):
+            loc = [0.0, 0.0, 0.0]
+            loc[axis] = sign * 0.1
+            pb.location = loc
+            bpy.context.view_layer.update()
+            score = (pb.head - base).dot(goal)
+            if best is None or score > best[0]:
+                best = (score, axis, sign)
+    pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    if best is None or best[0] < 0.02:
+        return None
+    return (best[1], best[2])
+
+
+class RigMeasure:
+    def __init__(self, arm, kind):
+        self.arm = arm
+        self.kind = kind
+        self.hip_name = "pelvis" if kind == "bird" else "hips"
+        bpy.context.view_layer.update()
+        hip = arm.pose.bones[self.hip_name]
+        thigh = arm.pose.bones["thigh.L"]
+        foot = arm.pose.bones["foot.L"]
+        self.hip_rest = hip.head.copy()
+        self.thigh_x = thigh.head.x
+        self.plant_z = foot.head.z
+        self.foot_len = max(0.12, (foot.tail - foot.head).length)
+        self.l1 = bone_len(arm, "thigh.L")
+        self.l2 = bone_len(arm, "shin.L")
+        self.loc_side = probe_location(arm, self.hip_name, Vector((1.0, 0.0, 0.0)))
+        self.leg = self.l1 + self.l2
+        self.hip_z = thigh.head.z
+        # How far the foot can sit from the hip joint, horizontally, at a given drop.
+        log(
+            f"  measure hip_z={self.hip_z:.3f} plant={self.plant_z:.3f} "
+            f"L={self.leg:.3f} foot={self.foot_len:.3f}"
+        )
+
+    def max_travel(self, drop):
+        """Front-to-back distance the ankle can cover while the hip stays put."""
+        vert = (self.hip_z - drop) - self.plant_z
+        vert = max(0.05, vert)
+        half = math.sqrt(max(0.0, (self.leg * 0.98) ** 2 - vert * vert))
+        return half * 2.0
+
+
+def plan(meas, speed, duty, prefer_frames, drop):
+    """Pick a frame count whose stance travel fits the leg."""
+    chosen = prefer_frames
+    travel = speed * duty * (prefer_frames / FPS)
+    limit = meas.max_travel(drop)
+    while travel > limit * 0.78 and chosen > 8:
+        chosen -= 1
+        travel = speed * duty * (chosen / FPS)
+    return chosen, travel
+
+
+def foot_target(phase, contact, duty, travel, lift, plant_z, foot_x, heel):
+    """Ankle target and a toe-pitch hint in [-1, 1]. Positive pitches the toe up."""
+    t = wrap_phase(phase - contact)
+    y_front = -travel * 0.5
+    y_back = travel * 0.5
+    if t <= duty:
+        u = t / duty
+        y = y_front + (y_back - y_front) * u
+        if u < 0.18:
+            pitch = 1.0 - u / 0.18
+            z = plant_z
+        elif u < 0.62:
+            pitch = 0.0
+            z = plant_z
+        else:
+            k = (u - 0.62) / 0.38
+            pitch = -k
+            z = plant_z + heel * (k ** 1.15)
+        return Vector((foot_x, y, z)), pitch, True
+    u = (t - duty) / (1.0 - duty)
+    # Mid-swing (the passing pose) puts the foot under the hip, knee ahead of it.
+    y = y_back + (y_front - y_back) * smoothstep(u)
+    if u < 0.4:
+        k = math.sin(math.pi * u / 0.4 * 0.5)
+    else:
+        k = math.cos(math.pi * (u - 0.4) / 0.6 * 0.5)
+    z = plant_z + lift * max(k, 0.35)
+    pitch = 0.85 * k
+    return Vector((foot_x, y, z)), pitch, False
+
+
+def apply_ik_leg(arm, side, ankle, pole, meas):
+    thigh = arm.pose.bones[f"thigh.{side}"]
+    shin = arm.pose.bones[f"shin.{side}"]
+    foot = arm.pose.bones[f"foot.{side}"]
+    bpy.context.view_layer.update()
+    hip = thigh.head.copy()
+    knee, ankle = solve_two_bone(hip, ankle, meas.l1, meas.l2, pole)
+    parent = thigh.parent.matrix.to_3x3() if thigh.parent else Matrix.Identity(3)
+    twist = parent @ thigh.bone.matrix_local.to_3x3().col[0].xyz
+    aim_bone(thigh, hip, knee, twist)
+    bpy.context.view_layer.update()
+    knee_now = thigh.tail.copy()
+    twist_s = thigh.matrix.to_3x3() @ shin.bone.matrix_local.to_3x3().col[0].xyz
+    aim_bone(shin, knee_now, ankle, twist_s)
+    bpy.context.view_layer.update()
+    return foot.head.copy()
+
+
+def apply_foot(arm, side, pitch, foot_len):
+    foot = arm.pose.bones[f"foot.{side}"]
+    bpy.context.view_layer.update()
+    head = foot.head.copy()
+    # Rest feet point mostly along -Y. Pitch lifts or drops the toe.
+    toe = head + Vector((0.0, -foot_len, foot_len * 0.22 * pitch + 0.01))
+    twist = foot.matrix.to_3x3() @ foot.bone.matrix_local.to_3x3().col[0].xyz
+    aim_bone(foot, head, toe, twist)
+
+
+def upper_spec(kind, phase, style, gear):
+    """Body, arms, and gear. Legs are solved afterwards."""
+    w = math.tau * phase
+    # +1 on the up pose, -1 on the down pose.
+    wave = math.cos(4.0 * math.pi * (phase - 0.125))
+    # loc_up raises the bone, so the value is negative when the body drops.
+    drop = style["base_drop"] - wave * style["bob"]
+    bob_loc = -drop
+    # Hips over the planted leg. Positive X is the character's left.
+    sway = style["sway"] * math.cos(math.tau * (phase - 0.375))
+    twist = style["twist"] * math.sin(math.tau * (phase - 0.125))
+    # Arms widest opposite the loaded leg, together on the passing pose.
+    arm = -math.cos(math.tau * (phase - 0.375))
+    # Run flexes on the landing and opens in the air.
+    flex = style["flex"] * math.cos(4.0 * math.pi * (phase - 0.125))
+    lean = style["lean"] + flex
+    head_lag = -math.cos(math.tau * (phase - 0.375 - 0.06))
+    spec = {
+        "spine": {"forward": lean * 0.55, "side": twist * 0.35},
+        "chest": {"forward": lean * 0.85, "side": -twist * 0.85},
+        "neck": {"forward": style["neck"] - lean * 0.25, "side": -twist * 0.4},
+        "head": {"forward": style["head"] + head_lag * style["head_sway"], "side": -twist * 0.25},
+        "upper_arm.L": {"forward": arm * style["arm"], "side": style["arm_out"]},
+        "upper_arm.R": {"forward": -arm * style["arm_r"], "side": -style["arm_out"]},
+        "lower_arm.L": {"up": style["elbow"] * (0.55 + 0.45 * max(0.0, -arm))},
+        "lower_arm.R": {"up": style["elbow_r"] * (0.55 + 0.45 * max(0.0, arm))},
+        "hand.L": {"forward": arm * style["arm"] * 0.18},
+        "hand.R": {"forward": -arm * style["arm_r"] * 0.18},
+    }
+    if kind == "bird":
+        spec["pelvis"] = {"loc": bob_loc, "side": sway * 0.3}
+        spec["neck"]["forward"] = style["neck"] + style["thrust"] * math.sin(w) - lean * 0.2
+        spec["head"]["forward"] = style["head"] + 0.35 * math.sin(w - 0.4)
+        spec["beak"] = {"forward": 0.08 * math.sin(w - 0.5)}
+        spec["tail"] = {"forward": -style["tail"] * math.sin(w), "side": style["tail_side"] * math.sin(w)}
+        spec["tail2"] = {"forward": -style["tail2"] * math.sin(w - 0.35), "side": style["tail_side"] * 1.2 * math.sin(w - 0.35)}
+        spec["rider_spine"] = {"forward": style["rider"] + 0.12 * math.sin(w + 0.6)}
+        spec["rider_head"] = {"forward": style["rider"] * 0.4}
+        spec["rider_arm.L"] = {"forward": -0.45 * arm}
+        spec["rider_arm.R"] = {"forward": 0.45 * arm}
+        spec["wing.L"] = {"up": style["wing"] * max(0.0, math.sin(w))}
+        spec["wing.R"] = {"up": style["wing"] * max(0.0, -math.sin(w))}
+    else:
+        spec["hips"] = {"loc": bob_loc, "side": sway * 0.35}
+    if "spear" in gear:
+        spec["spear"] = {"forward": 0.06 * math.sin(w - 0.7)}
+    if "cloak" in gear:
+        spec["cloak"] = {"forward": 0.22 * math.sin(w - 0.55), "side": 0.38 * math.sin(w - 0.2)}
+        spec["horn.L"] = {"side": 0.05 * math.sin(w - 0.3)}
+        spec["horn.R"] = {"side": -0.05 * math.sin(w - 0.3)}
+    if "quill" in gear:
+        spec["quill"] = {"forward": 0.14 * math.sin(2 * w - 0.4), "side": 0.18 * math.sin(w - 0.25)}
+    return spec
+
+
+def styles_for(kind):
+    human_walk = dict(
+        bob=0.055, sway=0.55, twist=0.36, lean=0.08, flex=0.0,
+        arm=1.05, arm_r=1.05, arm_out=0.22, elbow=0.45, elbow_r=0.45,
+        neck=0.04, head=0.02, head_sway=0.08, base_drop=0.12,
+        lift=0.28, heel=0.09, duty=0.50, frames=16,
+    )
+    human_run = dict(
+        bob=0.08, sway=0.2, twist=0.4, lean=0.18, flex=-0.18,
+        arm=1.35, arm_r=1.35, arm_out=0.34, elbow=1.05, elbow_r=1.05,
+        neck=0.02, head=-0.04, head_sway=0.1, base_drop=0.22,
+        lift=0.42, heel=0.14, duty=0.34, frames=12,
+    )
+    if kind == "bird":
+        walk = dict(
+            bob=0.05, sway=0.35, twist=0.18, lean=0.22, flex=0.0,
+            arm=0.2, arm_r=0.2, arm_out=0.0, elbow=0.2, elbow_r=0.2,
+            neck=0.08, head=0.02, head_sway=0.06, base_drop=0.06,
+            lift=0.32, heel=0.08, duty=0.46, frames=16,
+            thrust=0.22, tail=0.32, tail2=0.22, tail_side=0.28, rider=0.12, wing=0.08,
+        )
+        run = dict(
+            bob=0.08, sway=0.22, twist=0.28, lean=0.38, flex=-0.16,
+            arm=0.2, arm_r=0.2, arm_out=0.0, elbow=0.2, elbow_r=0.2,
+            neck=0.06, head=0.0, head_sway=0.08, base_drop=0.1,
+            lift=0.48, heel=0.12, duty=0.32, frames=12,
+            thrust=0.48, tail=0.62, tail2=0.4, tail_side=0.55, rider=0.28, wing=0.22,
+        )
+        return walk, run
+    if kind == "heavy":
+        human_walk = dict(human_walk, sway=0.55, twist=0.32, lean=0.18, arm=0.42, arm_r=0.42, arm_out=0.28, bob=0.05)
+        human_run = dict(human_run, sway=0.34, twist=0.42, lean=0.32, arm=0.8, arm_r=0.8, arm_out=0.42, elbow=0.7, elbow_r=0.7)
+    if kind == "short":
+        human_walk = dict(human_walk, lean=0.28, arm=0.48, arm_r=0.7, arm_out=0.22, bob=0.035, frames=14)
+        human_run = dict(human_run, lean=0.42, arm=0.7, arm_r=1.15, arm_out=0.36, elbow_r=1.05, frames=10)
+    return human_walk, human_run
+
+
+PROFILES = {
+    "outrunner": dict(kind="human", gear=("spear",), pole_y=-1.0),
+    "plainswalker": dict(kind="heavy", gear=("cloak",), pole_y=-1.0),
+    "bristle": dict(kind="short", gear=("quill",), pole_y=-1.0),
+    "strider": dict(kind="bird", gear=(), pole_y=1.0),
+}
+
+
+def bake_character(name):
+    profile = PROFILES[name]
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    mesh = bpy.data.objects["Body"]
+    bc.set_mode(arm, "POSE")
+    arm.data.pose_position = "POSE"
+    for pb in arm.pose.bones:
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler = (0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+
+    rig = bc.RigAnim(arm)
+    if profile["kind"] == "bird":
+        bc_strider_calibrate(rig)
+    else:
+        extras = []
+        if "spear" in profile["gear"]:
+            extras.append(("spear", "spear", "tail"))
+        if "cloak" in profile["gear"]:
+            extras += [("cloak", "cloak", "tail"), ("horn.L", "horn.L", "tail"), ("horn.R", "horn.R", "tail")]
+        if "quill" in profile["gear"]:
+            extras.append(("quill", "quill", "tail"))
+        bc.calibrate_humanoid(rig, extras=tuple(extras))
+        bc.add_humanoid_side(rig)
+        if "cloak" in profile["gear"]:
+            rig.calibrate_side("cloak", "cloak", "tail")
+        if "quill" in profile["gear"]:
+            rig.calibrate_side("quill", "quill", "tail")
+
+    for pb in arm.pose.bones:
+        pb.rotation_euler = (0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    meas = RigMeasure(arm, profile["kind"])
+    walk_s, run_s = styles_for(profile["kind"])
+
+    reports = {}
+    for clip, style, speed in (("walk", walk_s, WALK_SPEED), ("run", run_s, RUN_SPEED)):
+        frames = style["frames"]
+        report = None
+        for _ in range(5):
+            frames, travel = plan(meas, speed, style["duty"], frames, style["base_drop"])
+            style = dict(style, frames=frames)
+            report = bake_clip(arm, rig, meas, profile, clip, style, speed, travel)
+            log(
+                f"  {clip}: {frames} frames ({frames / FPS:.3f}s) travel={travel:.3f}m "
+                f"speed={speed:.2f} stance_v={report['stance_v']:.2f}"
+            )
+            if speed <= 0 or abs(report["stance_v"] - speed) / speed < 0.08:
+                break
+            # The leg could not cover that much ground, so take quicker steps.
+            frames = max(8, int(round(frames * report["stance_v"] / speed)))
+        reports[clip] = report
+    # Put the pose back so the file opens on the passing pose of the walk.
+    bpy.context.scene.frame_set(1)
+    blend_path = os.path.join(bc.BLEND_DIR, f"{name}.blend")
+    glb_path = os.path.join(MODEL_DIR, f"{name}.glb")
+    bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+    bc.export_glb(arm, mesh, glb_path)
+    bc.inspect_glb(glb_path)
+    return reports
+
+
+def bc_strider_calibrate(rig):
+    probes = [
+        ("pelvis", "chest", "head"),
+        ("chest", "neck", "head"),
+        ("neck", "head", "head"),
+        ("head", "beak", "tail"),
+        ("beak", "beak", "tail"),
+        ("tail", "tail2", "head"),
+        ("tail2", "tail2", "tail"),
+        ("thigh.L", "foot.L", "head"),
+        ("thigh.R", "foot.R", "head"),
+        ("shin.L", "foot.L", "head"),
+        ("shin.R", "foot.R", "head"),
+        ("foot.L", "foot.L", "tail"),
+        ("foot.R", "foot.R", "tail"),
+        ("rider_spine", "rider_head", "head"),
+        ("rider_head", "rider_head", "tail"),
+        ("rider_arm.L", "rider_arm.L", "tail"),
+        ("rider_arm.R", "rider_arm.R", "tail"),
+        ("wing.L", "wing.L", "tail"),
+        ("wing.R", "wing.R", "tail"),
+    ]
+    for bone, probe, which in probes:
+        if bone in rig.arm.pose.bones and probe in rig.arm.pose.bones:
+            rig.calibrate(bone, probe, which)
+    rig.calibrate_loc("pelvis", "pelvis", "head")
+    for bone, probe, which in (
+        ("pelvis", "thigh.L", "head"),
+        ("chest", "wing.L", "tail"),
+        ("neck", "head", "head"),
+        ("tail", "tail2", "head"),
+    ):
+        if bone in rig.arm.pose.bones:
+            rig.calibrate_side(bone, probe, which)
+
+
+def bake_clip(arm, rig, meas, profile, clip, style, speed, travel):
+    action = bpy.data.actions[clip]
+    clear_action(action)
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    arm.animation_data.action = action
+    frames = style["frames"]
+    prev = {pb.name: (0.0, 0.0, 0.0) for pb in arm.pose.bones}
+    samples = []
+    for i in range(frames + 1):
+        phase = (i % frames) / frames
+        pose_frame(arm, rig, meas, profile, style, phase, travel)
+        bpy.context.view_layer.update()
+        frame = 1 + i
+        for pb in arm.pose.bones:
+            pb.rotation_mode = "XYZ"
+            euler = unwrap_euler(prev[pb.name], tuple(pb.rotation_euler))
+            pb.rotation_euler = euler
+            prev[pb.name] = euler
+            pb.keyframe_insert("rotation_euler", frame=frame)
+            if pb.name in ("hips", "pelvis", "root"):
+                pb.keyframe_insert("location", frame=frame)
+        foot_l = arm.pose.bones["foot.L"].head.copy()
+        foot_r = arm.pose.bones["foot.R"].head.copy()
+        samples.append((foot_l, foot_r))
+    for fc in action.fcurves:
+        for kp in fc.keyframe_points:
+            kp.interpolation = "LINEAR"
+        fc.update()
+    ad = arm.animation_data
+    if ad:
+        for track in ad.nla_tracks:
+            for strip in track.strips:
+                if strip.action and strip.action.name == clip:
+                    strip.action_frame_start = 1
+                    strip.action_frame_end = 1 + frames
+    return score_plant(samples, frames, style["duty"], speed)
+
+
+def pose_frame(arm, rig, meas, profile, style, phase, travel):
+    for pb in arm.pose.bones:
+        pb.rotation_euler = (0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+    spec = upper_spec(profile["kind"], phase, style, profile["gear"])
+    eulers, locs = rig.pose_from(spec)
+    for bone, euler in eulers.items():
+        if bone.startswith("thigh") or bone.startswith("shin") or bone.startswith("foot"):
+            continue
+        pb = arm.pose.bones.get(bone)
+        if pb:
+            pb.rotation_euler = euler
+    for bone, loc in locs.items():
+        pb = arm.pose.bones.get(bone)
+        if pb:
+            pb.location = loc
+    # Shift the pelvis toward the planted foot so the front view traces a figure-8.
+    shift = 0.075 * math.cos(math.tau * (phase - 0.375))
+    side = meas.loc_side
+    hip = arm.pose.bones.get(meas.hip_name)
+    if hip and side:
+        loc = list(hip.location)
+        loc[side[0]] += side[1] * shift
+        hip.location = loc
+    bpy.context.view_layer.update()
+    pole_y = profile["pole_y"]
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        # Right leg is half a cycle later.
+        foot_phase = phase if side == "L" else phase + 0.5
+        contact = 0.25
+        ankle, pitch, planted = foot_target(
+            foot_phase, contact, style["duty"], travel, style["lift"],
+            meas.plant_z, sign * meas.thigh_x, style["heel"],
+        )
+        # Stance keeps a soft knee. Swing throws the knee forward so the foot can pass.
+        if planted:
+            pole = Vector((sign * meas.thigh_x, pole_y * 0.25, meas.plant_z + 0.15))
+        else:
+            pole = Vector((sign * meas.thigh_x, pole_y * 1.1, meas.hip_z * 0.72))
+        apply_ik_leg(arm, side, ankle, pole, meas)
+        apply_foot(arm, side, pitch, meas.foot_len)
+
+
+def score_plant(samples, frames, duty, speed):
+    """Stance foot should move backward (+Y) at the game speed."""
+    speeds = []
+    # Left foot stance is phases 0.25 .. 0.25+duty. Frame i is phase i/frames.
+    start = int(round(0.25 * frames))
+    count = max(2, int(round(duty * frames)))
+    for k in range(count - 1):
+        i0 = (start + k) % frames
+        i1 = (start + k + 1) % frames
+        dy = samples[i1][0].y - samples[i0][0].y
+        speeds.append(dy * FPS)
+    if not speeds:
+        return {"stance_v": 0.0}
+    mean = sum(speeds) / len(speeds)
+    return {"stance_v": mean, "target": speed, "err": mean - speed}
+
+
+def render_sheets(name):
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 8
+    scene.cycles.use_denoising = False
+    scene.render.resolution_x = 400
+    scene.render.resolution_y = 300
+    scene.render.resolution_percentage = 100
+    scene.render.film_transparent = False
+    scene.render.image_settings.file_format = "PNG"
+    world = scene.world or bpy.data.worlds.new("GaitWorld")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs[0].default_value = (0.72, 0.62, 0.46, 1.0)
+        bg.inputs[1].default_value = 1.1
+    if "GaitSun" not in bpy.data.objects:
+        sun = bpy.data.lights.new("GaitSun", "SUN")
+        sun.energy = 4.0
+        sun_ob = bpy.data.objects.new("GaitSun", sun)
+        scene.collection.objects.link(sun_ob)
+        sun_ob.rotation_euler = (0.85, 0.15, 0.4)
+
+    if "GaitGround" not in bpy.data.objects:
+        bpy.ops.mesh.primitive_plane_add(size=12, location=(0, 0, 0))
+        ground = bpy.context.active_object
+        ground.name = "GaitGround"
+        mat = bpy.data.materials.new("GaitSand")
+        mat.diffuse_color = (0.62, 0.5, 0.34, 1.0)
+        ground.data.materials.append(mat)
+    cam_data = bpy.data.cameras.new("GaitCam")
+    cam_data.type = "ORTHO"
+    cam_data.ortho_scale = 3.4 if name != "bristle" else 2.4
+    cam = bpy.data.objects.new("GaitCam", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+
+    views = {
+        "side": Vector((4.2, 0.15, 1.15 if name != "bristle" else 0.75)),
+        "threeq": Vector((2.5, -3.1, 1.35 if name != "bristle" else 0.95)),
+        "front": Vector((0.0, -4.4, 1.05 if name != "bristle" else 0.7)),
+    }
+    target_z = 1.0 if name != "bristle" else 0.62
+    out_root = os.path.join(ART, name)
+    os.makedirs(out_root, exist_ok=True)
+    for clip, speed in (("walk", WALK_SPEED), ("run", RUN_SPEED)):
+        action = bpy.data.actions[clip]
+        arm.animation_data.action = action
+        start = int(action.frame_range[0])
+        end = int(action.frame_range[1])
+        # Last frame duplicates the first. Render the unique frames.
+        unique = list(range(start, end))
+        for view, loc in views.items():
+            folder = os.path.join(out_root, f"{clip}_{view}")
+            os.makedirs(folder, exist_ok=True)
+            cam.location = loc
+            direction = Vector((0.0, 0.0, target_z)) - loc
+            cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+            for n, frame in enumerate(unique):
+                # In place, so each frame of the sheet is the pose, not the travel.
+                arm.location = (0.0, 0.0, 0.0)
+                scene.frame_set(frame)
+                scene.render.filepath = os.path.join(folder, f"{n:02d}.png")
+                bpy.ops.render.render(write_still=True)
+        arm.location = (0.0, 0.0, 0.0)
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    render = "--render" in argv
+    names = [a for a in argv if not a.startswith("--")]
+    if not names:
+        raise SystemExit("pass a character name")
+    for name in names:
+        log(f"rebuild {name}")
+        bake_character(name)
+        if render:
+            log(f"render {name}")
+            render_sheets(name)
+    log("gait rebuild done")
+
+
+if __name__ == "__main__":
+    main()

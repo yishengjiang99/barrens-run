@@ -9,7 +9,8 @@ texture) parented to an armature. Five actions are exported:
 
   idle, walk, run, attack, hit
 
-walk and run are in-place: the hips/pelvis stay on the vertical axis.
+walk and run are in-place. The cycles shipped in the glBs are rekeyed by
+scripts/blender/rebuild_gaits.py on these armatures (contact, down, passing, up).
 """
 
 from __future__ import annotations

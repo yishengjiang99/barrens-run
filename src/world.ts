@@ -57,7 +57,7 @@ export interface WorldHandles {
 
 const WOOD = new THREE.MeshStandardMaterial({ color: 0x6b4428, roughness: 0.9, metalness: 0 });
 const HIDE = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.92, metalness: 0 });
-const ROCK = new THREE.MeshStandardMaterial({ color: 0x8d4632, roughness: 0.96, metalness: 0, vertexColors: true });
+const ROCK = new THREE.MeshStandardMaterial({ color: 0xa07858, roughness: 0.96, metalness: 0, vertexColors: true });
 const BONE_MAT = new THREE.MeshStandardMaterial({ color: 0xd9c7a2, roughness: 0.8, metalness: 0 });
 const DARK_WOOD = new THREE.MeshStandardMaterial({ color: 0x4e301c, roughness: 0.88, metalness: 0 });
 
@@ -253,8 +253,8 @@ function makeSky(): THREE.Mesh {
     fog: false,
     uniforms: {
       uTop: { value: new THREE.Color(0xf6d7a0) },
-      uMid: { value: new THREE.Color(0xe08a45) },
-      uHor: { value: new THREE.Color(0xb8432c) },
+      uMid: { value: new THREE.Color(0xf0c070) },
+      uHor: { value: new THREE.Color(0xe0b56a) },
       uSun: { value: new THREE.Vector3(-0.85, 0.35, 0.25).normalize() },
       uCam: { value: new THREE.Vector3() },
     },
@@ -507,10 +507,10 @@ function terrainTint(x: number, z: number): THREE.Color {
   const hole = Math.hypot(x - HOLE.x, z - HOLE.z);
   const wet = hole < HOLE.radius ? 1 - hole / HOLE.radius : 0;
   const n = ((Math.sin(x * 0.17) + Math.cos(z * 0.13)) * 0.5 + 1) * 0.5;
-  const grass = new THREE.Color(0xc6a24a).lerp(new THREE.Color(0x6d6a2e), n);
-  const packed = new THREE.Color(0x7a5340);
-  const crack = new THREE.Color(0x8a4030).lerp(new THREE.Color(0x4a241c), n);
-  const rock = new THREE.Color(0xa24b34);
+  const grass = new THREE.Color(0xd4b56a).lerp(new THREE.Color(0x8a7a3a), n);
+  const packed = new THREE.Color(0x8a6a48);
+  const crack = new THREE.Color(0xa07848).lerp(new THREE.Color(0x6a5038), n);
+  const rock = new THREE.Color(0xb08a62);
   const mud = new THREE.Color(0x5c4636);
   const col = grass.clone();
   col.lerp(packed, road);
@@ -558,7 +558,7 @@ function makeTerrain(): THREE.Mesh {
 
 function makeMesas(): THREE.Mesh {
   const geos: THREE.BufferGeometry[] = [];
-  const rock = new THREE.Color(0x9a4030);
+  const rock = new THREE.Color(0xc4845a);
   for (const m of MESAS) {
     const samples: number[] = [];
     for (let i = 0; i < 6; i++) {

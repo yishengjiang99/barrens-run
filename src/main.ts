@@ -434,7 +434,8 @@ function footfalls(gait: ClipName): void {
   }
   const prev = stepPhase;
   // Contacts sit on the footfalls of the in-place cycle.
-  for (const mark of [0.05, 0.55]) {
+  // Heel strikes sit on the contact poses, a quarter and three quarters through the cycle.
+  for (const mark of [0.25, 0.75]) {
     const wrapped = frac < prev - 0.2;
     if (!wrapped && prev < mark && frac >= mark) stepSfx(gait === 'run');
     if (wrapped && (prev < mark || frac >= mark)) stepSfx(gait === 'run');

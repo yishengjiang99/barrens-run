@@ -22,6 +22,13 @@ export class Input {
   actQueued: { x: number; y: number } | null = null;
   onSelect: (x: number, y: number) => void = () => {};
   onAct: (x: number, y: number) => void = () => {};
+  /** Pointer-lock mouse look (menu setting). Drag-look stays the default. */
+  lockEnabled = false;
+  locked = false;
+  onLockChange: ((locked: boolean) => void) | null = null;
+  /** Host hook: true when a canvas press should capture the pointer instead of selecting. */
+  shouldCaptureLock: (() => boolean) | null = null;
+  private canvasEl: HTMLCanvasElement | null = null;
 
   private stickId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
@@ -39,6 +46,17 @@ export class Input {
   }
 
   constructor(canvas: HTMLCanvasElement) {
+    this.canvasEl = canvas;
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === this.canvasEl;
+      if (!this.locked) {
+        this.lmb = false;
+        this.rmb = false;
+        this.press.clear();
+        this.lastClient.valid = false;
+      }
+      this.onLockChange?.(this.locked);
+    });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       this.keys.add(e.code);
@@ -83,9 +101,19 @@ export class Input {
     });
     window.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
+      if (this.locked) {
+        // Locked: client coords freeze; movementX/Y is the real delta.
+        this.lookDx += e.movementX;
+        this.lookDy += e.movementY;
+        this.lookSteers = true;
+        return;
+      }
       this.noteLook(e.clientX, e.clientY, e.buttons);
     });
-    window.addEventListener('mousemove', (e) => this.noteLook(e.clientX, e.clientY, e.buttons));
+    window.addEventListener('mousemove', (e) => {
+      if (this.locked) return;
+      this.noteLook(e.clientX, e.clientY, e.buttons);
+    });
     window.addEventListener('mouseup', (e) => this.onMouseUp(e));
     canvas.addEventListener('wheel', (e) => {
       if (this.coarse) return;
@@ -95,11 +123,45 @@ export class Input {
     this.bindTouch();
   }
 
-  /** Desktop no longer captures the cursor. Touch never could. */
-  requestLock(): void {}
+  /** Capture the cursor for mouse-look when the menu setting asks for it. */
+  requestLock(): void {
+    if (!this.lockEnabled || this.locked || !this.canvasEl) return;
+    if (!window.matchMedia('(pointer: fine)').matches) return;
+    try {
+      const p = this.canvasEl.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (p && typeof p.catch === 'function') p.catch(() => undefined);
+    } catch {
+      /* Lock is a comfort, not a requirement. */
+    }
+  }
+
+  releaseLock(): void {
+    if (this.locked) document.exitPointerLock();
+  }
 
   private onMouseDown(e: MouseEvent | PointerEvent): void {
     if (e.button !== 0 && e.button !== 2) return;
+    if (this.locked) {
+      // No cursor while locked: buttons act at the crosshair (screen center).
+      // Both pointerdown and the compat mousedown reach here; answer once.
+      if (!('pointerId' in e)) return;
+      if (e.button === 0) this.lmb = true;
+      if (e.button === 2) this.rmb = true;
+      const cx = window.innerWidth / 2;
+      const cy = window.innerHeight / 2;
+      if (e.button === 0) {
+        this.selectQueued = { x: cx, y: cy };
+        this.onSelect(cx, cy);
+      } else {
+        this.actQueued = { x: cx, y: cy };
+        this.onAct(cx, cy);
+      }
+      return;
+    }
+    if (this.shouldCaptureLock?.()) {
+      this.requestLock();
+      return;
+    }
     // A touch screen still has a mouse. Right-drag must steer even then.
     if (this.coarse && e.button !== 2) return;
     if (e.button === 0) this.lmb = true;
@@ -153,6 +215,7 @@ export class Input {
     if (e.button !== 0 && e.button !== 2) return;
     if (e.button === 0) this.lmb = false;
     if (e.button === 2) this.rmb = false;
+    if (this.locked) return;
     const press = this.press.get(e.button);
     this.press.delete(e.button);
     if (this.coarse || !press || press.dragged || press.suppress) return;

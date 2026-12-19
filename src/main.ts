@@ -36,22 +36,25 @@ const micNote = document.getElementById('mic-note') as HTMLParagraphElement;
 const micLive = document.getElementById('mic-live') as HTMLSpanElement;
 const namesEl = document.getElementById('names') as HTMLDivElement;
 const mapEl = document.getElementById('map') as HTMLCanvasElement;
+const lookModeSel = document.getElementById('look-mode') as HTMLSelectElement;
+const sensInput = document.getElementById('sensitivity') as HTMLInputElement;
+const sensValue = document.getElementById('sens-value') as HTMLOutputElement;
 const NAME_KEY = 'dryreach-name';
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.22;
+renderer.toneMappingExposure = 1.08;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
 const scene = new THREE.Scene();
 scene.background = null;
-scene.fog = new THREE.Fog(0xe0b56a, 52, 235);
-scene.add(new THREE.HemisphereLight(0xfff4e0, 0xd4b483, 0.9));
-scene.add(new THREE.AmbientLight(0xffe8c4, 0.22));
-const sun = new THREE.DirectionalLight(0xffe2a8, 3.6);
+scene.fog = new THREE.Fog(0xe2a468, 55, 265);
+scene.add(new THREE.HemisphereLight(0xcfe0ee, 0xc9a06b, 0.8));
+scene.add(new THREE.AmbientLight(0xffe8c4, 0.16));
+const sun = new THREE.DirectionalLight(0xffdfae, 3.1);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1536, 1536);
 sun.shadow.camera.near = 0.5;
@@ -113,9 +116,28 @@ const playerGroup = new THREE.Group();
 scene.add(playerGroup);
 
 let camYaw = bootSeat.camYaw;
+let camYawGoal = camYaw;
 let lobbyAnchor = { x: bootSeat.x, z: bootSeat.z };
 player.yaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
 let pitch = 0.34;
+let pitchGoal = pitch;
+/** Mouse-look settings, persisted. Drag-look is the default; lock is opt-in. */
+const LOOK_MODE_KEY = 'dryreach-look-mode';
+const SENS_KEY = 'dryreach-sensitivity';
+let lookSensitivity = THREE.MathUtils.clamp(parseFloat(localStorage.getItem(SENS_KEY) || '1') || 1, 0.4, 2.2);
+input.lockEnabled = localStorage.getItem(LOOK_MODE_KEY) === 'lock';
+lookModeSel.value = input.lockEnabled ? 'lock' : 'drag';
+sensInput.value = String(lookSensitivity);
+sensValue.textContent = `${lookSensitivity.toFixed(1)}×`;
+lookModeSel.addEventListener('change', () => {
+  input.lockEnabled = lookModeSel.value === 'lock';
+  localStorage.setItem(LOOK_MODE_KEY, input.lockEnabled ? 'lock' : 'drag');
+});
+sensInput.addEventListener('input', () => {
+  lookSensitivity = THREE.MathUtils.clamp(parseFloat(sensInput.value) || 1, 0.4, 2.2);
+  sensValue.textContent = `${lookSensitivity.toFixed(1)}×`;
+  localStorage.setItem(SENS_KEY, String(lookSensitivity));
+});
 let selected: CharId = 'outrunner';
 let displayName = localStorage.getItem(NAME_KEY) || 'Walker 1';
 nameInput.value = displayName;
@@ -168,6 +190,32 @@ interface RemoteBody {
   last: number;
 }
 const remotes = new Map<string, RemoteBody>();
+const remoteBlobs = new Map<string, THREE.Mesh>();
+
+/** Soft contact shadow: grounds a body when the sun shadow is thin or far. */
+let blobTex: THREE.CanvasTexture | null = null;
+function makeBlobShadow(radius: number): THREE.Mesh {
+  if (!blobTex) {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    g.addColorStop(0, 'rgba(20,10,4,0.85)');
+    g.addColorStop(0.62, 'rgba(20,10,4,0.42)');
+    g.addColorStop(1, 'rgba(20,10,4,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    blobTex = new THREE.CanvasTexture(c);
+  }
+  const mat = new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.46 });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+const playerBlob = makeBlobShadow(0.55);
+scene.add(playerBlob);
 
 net.onHello = (id, characterId, name) => {
   if (id === net.myId) return;
@@ -340,6 +388,7 @@ function settleLobby(id: string): void {
   player.grounded = true;
   player.vy = 0;
   camYaw = spot.camYaw;
+  camYawGoal = camYaw;
   player.yaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
   lobbyAnchor = { x: spot.x, z: spot.z };
   snapChase();
@@ -363,6 +412,9 @@ function ensureRemote(id: string, characterId: CharId, name: string): RemoteBody
   group.add(bodyVisual.root);
   group.userData.pick = { kind: 'player', id, name };
   scene.add(group);
+  const blob = makeBlobShadow(0.55);
+  scene.add(blob);
+  remoteBlobs.set(id, blob);
   const body: RemoteBody = {
     id,
     name,
@@ -380,6 +432,11 @@ function removeRemote(id: string): void {
   const body = remotes.get(id);
   if (!body) return;
   scene.remove(body.group);
+  const blob = remoteBlobs.get(id);
+  if (blob) {
+    scene.remove(blob);
+    remoteBlobs.delete(id);
+  }
   remotes.delete(id);
 }
 
@@ -410,6 +467,17 @@ function updateRemotes(): void {
       a.s.position[2] + (b.s.position[2] - a.s.position[2]) * u,
     );
     body.group.rotation.y = lerpAngle(a.s.yaw, b.s.yaw, u);
+    const blob = remoteBlobs.get(body.id);
+    if (blob) {
+      const bx = body.group.position.x;
+      const bz = body.group.position.z;
+      const bg = terrainHeight(bx, bz);
+      const air = THREE.MathUtils.clamp(body.group.position.y - bg, 0, 3);
+      blob.position.set(bx, bg + 0.03, bz);
+      (blob.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.46 - air * 0.11, 0.1, 0.46);
+      const bs = 1 + air * 0.18;
+      blob.scale.set(bs, bs, 1);
+    }
     const clip = body.visual.actions[b.s.anim]?.getClip();
     const animTime = lerpAnimTime(a.s.animTime, b.s.animTime, u, clip?.duration ?? 0);
     body.visual.applyRemote(b.s.anim, animTime);
@@ -673,8 +741,13 @@ function updatePlayer(dt: number): void {
   if (zoom) camDistGoal = THREE.MathUtils.clamp(camDistGoal + zoom * 0.01, 2.5, 16);
   camDist += (camDistGoal - camDist) * (1 - Math.exp(-8 * dt));
   const yawBefore = player.yaw;
-  camYaw -= lookDelta.x * 0.0022;
-  pitch = THREE.MathUtils.clamp(pitch + lookDelta.y * 0.002, -0.42, 1.02);
+  // Deltas move the goal; the applied yaw/pitch ease after it, so a flick
+  // settles instead of snapping and slow drags stay free of pixel jitter.
+  camYawGoal -= lookDelta.x * 0.0022 * lookSensitivity;
+  pitchGoal = THREE.MathUtils.clamp(pitchGoal + lookDelta.y * 0.002 * lookSensitivity, -0.42, 1.02);
+  const lookEase = 1 - Math.exp(-24 * dt);
+  camYaw += wrapAngle(camYawGoal - camYaw) * lookEase;
+  pitch += (pitchGoal - pitch) * lookEase;
 
   const axis = input.axis();
   const stickMag = Math.hypot(input.touchForward, input.touchStrafe);
@@ -756,11 +829,22 @@ function updatePlayer(dt: number): void {
 
   playerGroup.position.set(player.x, player.y, player.z);
   playerGroup.rotation.y = player.yaw;
+  {
+    const air = THREE.MathUtils.clamp(player.y - ground, 0, 3);
+    playerBlob.position.set(player.x, ground + 0.03, player.z);
+    (playerBlob.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.46 - air * 0.11, 0.1, 0.46);
+    const bs = 1 + air * 0.18;
+    playerBlob.scale.set(bs, bs, 1);
+  }
 
   const frame = chaseFrame(camDist);
   camDesired.set(frame.x, frame.y, frame.z);
   const follow = 1 - Math.exp(-10 * dt);
   camera.position.lerp(camDesired, follow);
+  // The smoothed position can dip where the desired frame was clamped at a
+  // different spot; never let the lens go under the dirt.
+  const camFloor = terrainHeight(camera.position.x, camera.position.z) + 0.35;
+  if (camera.position.y < camFloor) camera.position.y = camFloor;
   camera.lookAt(frame.ax, frame.ay, frame.az);
   audio.setListener(
     { x: camera.position.x, y: camera.position.y, z: camera.position.z },
@@ -769,7 +853,7 @@ function updatePlayer(dt: number): void {
   if (jumped) emitSfx('jump', player.x, player.y, player.z);
   if (landed) emitSfx('land', player.x, player.y, player.z);
 
-  sun.position.set(player.x - 58, player.y + 16, player.z + 12);
+  sun.position.set(player.x - 50, player.y + 30, player.z + 13);
   sun.target.position.set(player.x, player.y + 1, player.z);
 
   if (visual) {
@@ -794,7 +878,7 @@ function updatePlayer(dt: number): void {
     if (toastTimer <= 0) toastEl.hidden = true;
   }
   world.update(performance.now() / 1000, dt, playerGroup.position);
-  renderer.toneMappingExposure = 1.05 + 0.32 * world.sunDapple;
+  renderer.toneMappingExposure = 0.98 + 0.2 * world.sunDapple;
   world.dust.position.set(0, 0, 0);
 }
 
@@ -1121,6 +1205,7 @@ function beginPlay(): void {
   updateRoomLabel();
   audio.unlock();
   document.body.classList.remove('menu-open');
+  if (input.lockEnabled) input.requestLock();
 }
 
 function setupPreviews(loaded: Record<CharId, RigTemplate>): void {
@@ -1169,7 +1254,7 @@ const debug = {
   project,
   projectPlayer: () => project(player.x, player.y + 1, player.z),
   get camYaw() { return camYaw; },
-  setCamYaw: (yaw: number) => { camYaw = yaw; },
+  setCamYaw: (yaw: number) => { camYaw = yaw; camYawGoal = yaw; },
   get facing() { return player.yaw; },
   get bodyYaw() { return playerGroup.rotation.y; },
   setFacing: (yaw: number) => { player.yaw = yaw; },
@@ -1185,7 +1270,7 @@ const debug = {
     const found = rayPick(x, y);
     return found ? { kind: found.kind, id: found.id, name: found.name, x: found.x, z: found.z } : null;
   },
-  setPitch: (value: number) => { pitch = THREE.MathUtils.clamp(value, -0.42, 1.02); },
+  setPitch: (value: number) => { pitch = THREE.MathUtils.clamp(value, -0.42, 1.02); pitchGoal = pitch; },
   get pitch() { return pitch; },
   get anim() { return visual?.current ?? 'idle'; },
   get attacking() { return visual?.attacking ?? false; },
@@ -1275,6 +1360,7 @@ const debug = {
     player.grounded = true;
     player.vy = 0;
     camYaw = yaw;
+    camYawGoal = yaw;
     const lookX = -Math.sin(yaw);
     const lookZ = -Math.cos(yaw);
     player.yaw = Math.atan2(lookX, lookZ);
@@ -1284,6 +1370,13 @@ const debug = {
   clips: (id: CharId) => rigs?.[id].clips.map((c) => c.name) ?? [],
 };
 (window as unknown as { __DRYREACH__: typeof debug }).__DRYREACH__ = debug;
+
+input.shouldCaptureLock = () => started && !menuOpen && input.lockEnabled && !input.locked;
+input.onLockChange = (locked) => {
+  document.body.classList.toggle('locked', locked);
+  // Esc (or the browser) dropping the lock mid-play lands back in the menu.
+  if (!locked && started && !menuOpen) openMenu();
+};
 
 input.onSelect = (x, y) => {
   if (menuOpen) return;

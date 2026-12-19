@@ -364,9 +364,9 @@ function addOasis(wood: THREE.BufferGeometry[], stone: THREE.BufferGeometry[], s
       wood.push(put(cyl(0.05, 0.06, 0.8, 5), x, deckY + 0.35, z + side * (OASIS_BRIDGE.halfWidth - 0.1)));
     }
   }
-  const reedGeo = new THREE.ConeGeometry(0.08, 1.15, 4);
+  const reedGeo = new THREE.ConeGeometry(0.11, 1.15, 5);
   reedGeo.translate(0, 0.55, 0);
-  tint(reedGeo, new THREE.Color(0x7d8a42));
+  tint(reedGeo, new THREE.Color(0x8a9a4e));
   const reeds = new THREE.InstancedMesh(reedGeo, REED, 22);
   reeds.castShadow = false;
   const dummy = new THREE.Object3D();

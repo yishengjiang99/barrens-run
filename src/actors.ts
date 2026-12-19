@@ -45,6 +45,34 @@ export async function loadRigs(): Promise<Record<CharId, RigTemplate>> {
       return [id, { scene: gltf.scene, clips: gltf.animations }] as const;
     }),
   );
+  // One warm rim on every body, so figures separate from the dust behind
+  // them at chase distance. Patched once on the shared template materials.
+  for (const [, rig] of entries) {
+    rig.scene.traverse((obj: THREE.Object3D) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial;
+        if (!std || typeof std.onBeforeCompile !== 'function') continue;
+        std.onBeforeCompile = (shader) => {
+          shader.uniforms.uRimColor = { value: new THREE.Color(0xffb36b) };
+          shader.uniforms.uRimStrength = { value: 0.38 };
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;')
+            .replace(
+              '#include <opaque_fragment>',
+              `{
+                float rimF = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);
+                outgoingLight += uRimColor * rimF * uRimStrength;
+              }
+              #include <opaque_fragment>`,
+            );
+        };
+        std.customProgramCacheKey = () => 'dryreach-rim';
+      }
+    });
+  }
   return Object.fromEntries(entries) as unknown as Record<CharId, RigTemplate>;
 }
 

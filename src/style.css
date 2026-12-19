@@ -40,6 +40,36 @@ html, body {
   user-select: none;
 }
 
+/* Post feel without post-processing: a warm vignette and a breath of top light. */
+#vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(rgba(255, 190, 110, 0.05), transparent 22%),
+    radial-gradient(ellipse 118% 88% at 50% 42%, transparent 58%, rgba(43, 20, 8, 0.38) 100%);
+}
+body.menu-open #vignette { opacity: 0.35; }
+
+#crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgba(255, 244, 214, 0.9);
+  box-shadow: 0 0 0 1.5px rgba(40, 20, 5, 0.55), 0 0 8px rgba(0, 0, 0, 0.35);
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+body.locked #crosshair { opacity: 1; }
+body.locked { cursor: none; }
+
 #menu {
   position: fixed;
   top: 0;
@@ -172,6 +202,26 @@ h1 {
 }
 
 .room-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+
+.mouse-row { display: flex; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
+.mouse-row .field { flex: 1 1 180px; }
+.mouse-row select {
+  min-height: 44px;
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  background: #3a2e24;
+  color: var(--bone);
+  border: 1px solid rgba(243, 234, 215, 0.4);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.mouse-row input[type="range"] {
+  min-height: 44px;
+  accent-color: #c4894a;
+  padding: 0;
+}
+.mouse-row output { color: #e6c27a; letter-spacing: 0.02em; }
 .room-row button, #mute, #score-mode, #touch button, #enter {
   font: inherit;
   color: var(--bone);
@@ -354,6 +404,9 @@ h1 {
   position: absolute;
   transform: translate(-50%, -100%);
   color: var(--bone);
+  background: rgba(30, 18, 8, 0.42);
+  border-radius: 999px;
+  padding: 1px 9px 2px;
   text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, 0.6);
   font-size: 14px;
   letter-spacing: 0.04em;

@@ -8,7 +8,8 @@ Live site (after the GitHub Pages workflow runs on `main`): <https://yishengjian
 
 - **W / ArrowUp** runs forward along the direction the body is facing. **S / ArrowDown** runs back. Holding **both mouse buttons** does the same run, and releasing either one stops it.
 - **A / ArrowLeft** strafes left on screen. **D / ArrowRight** strafes right on screen. These stay strafes; they never tank-turn the body.
-- **Left-drag** orbits the camera and leaves the body facing where it was, so you can look behind you while you run. **Right-drag** turns the camera and the body together. Vertical drag pitches the camera, clamped so it cannot flip over. The cursor stays free.
+- **Left-drag** orbits the camera and leaves the body facing where it was, so you can look behind you while you run. **Right-drag** turns the camera and the body together. Vertical drag pitches the camera, clamped so it cannot flip over. Look motion is damped, so flicks settle instead of snapping.
+- **Pointer lock (optional):** the menu's **Mouse look** setting can switch to pointer lock. The mouse then steers the body directly, clicks act at the crosshair, and **Esc** drops the lock and opens the menu; clicking back into the world re-locks. **Sensitivity** (0.4×–2.2×) sits beside it. Both persist between visits.
 - **Left click** raycasts and selects a traveler, a grazer, a plains bird, or a camp object. A ring sits on the ground under it and the name shows in the HUD. A click on empty ground clears the selection.
 - **Right click** uses a chest, banner, drum, or water sack when it is within 4 m. Otherwise it swings, turning to face the selection when there is one. **F** still uses whatever is within 2.5 m.
 - The **wheel** zooms the camera between 2.5 m and 16 m. **Shift** sprints the same `run` clip. **Space** is a short hop (no double jump).
@@ -17,7 +18,7 @@ Live site (after the GitHub Pages workflow runs on `main`): <https://yishengjian
 - Touch, including iPad: the left thumb steers a stick that appears under the finger. Push up to walk the way the camera faces, sideways to strafe, and down to step back. Pushing to the outer rim (or the **Run** button) sprints, and the ring lights. The right thumb drags anywhere on the open ground to look and turn, the way Minecraft does, with no mode switch. **Jump** sits at the bottom-right corner, with **Strike** above it and **Use** beside it. A short tap selects a target. A two-finger pinch zooms between 2.5 m and 16 m. Small rises underfoot are stepped up instead of snagging. **Enter the grass** starts play on that tap and unlocks audio.
 - Keys are tracked by `event.code` and cleared when the window blurs. The frame step is capped at 0.05 s.
 
-**Enter the grass** starts the music. The cursor is not locked.
+**Enter the grass** starts the music. The cursor stays free unless pointer lock is chosen in the menu.
 
 ## Run locally
 

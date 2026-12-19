@@ -444,7 +444,7 @@ def add_humanoid(arm, p, mat, parts, style="hunter"):
             (p["neck_r"] * 1.8, p["neck_r"] * 1.5),
         ],
         "chest",
-        skin,
+        leather,
         mat,
         parts,
         segs=12,
@@ -560,6 +560,37 @@ def add_cuff(arm, bone, t0, t1, radius, cell, mat, parts, name):
 
 def add_hunter(arm, p, mat, parts):
     add_humanoid(arm, p, mat, parts, "hunter")
+    # Crimson headwrap: a cloth ring at brow height with two tails down the
+    # back, so the head reads as a head — not a peg — from every angle.
+    head_c = Vector((0, -0.04, (p["head_z"] + p["head_top"]) * 0.5))
+    wrap_pts = [pt + Vector((0, -0.04, 0)) for pt in ring_points(p["head_r"] * 1.07, p["head_r"] * 0.99, head_c.z + p["head_r"] * 0.05, 14)]
+    add_loft(
+        "headwrap",
+        wrap_pts,
+        [(0.03, 0.026)] * 14,
+        "head",
+        "cloth",
+        mat,
+        parts,
+        segs=6,
+        closed=True,
+        cap=False,
+    )
+    for sx in (-0.03, 0.035):
+        add_loft(
+            f"wrap_tail_{int(sx * 100)}",
+            [
+                Vector((sx, 0.09, head_c.z + p["head_r"] * 0.22)),
+                Vector((sx * 1.4, 0.13, head_c.z - p["head_r"] * 0.3)),
+                Vector((sx * 1.6, 0.15, head_c.z - p["head_r"] * 0.75)),
+            ],
+            [(0.02, 0.008), (0.017, 0.007), (0.012, 0.005)],
+            "head",
+            "cloth",
+            mat,
+            parts,
+            segs=5,
+        )
     # Asymmetric pauldron on the left, a smaller cap on the right.
     for side, scale, cell in (("L", 1.0, "hide"), ("R", 0.62, "leather")):
         center = bone_ends(arm, f"shoulder.{side}")[1]
@@ -645,7 +676,7 @@ def add_hunter(arm, p, mat, parts):
             t = s / 5.0
             pts.append(Vector((x * (1 + t), 0.02 + t * 0.16, crown.z - t * 0.36)))
             rads.append((0.018 * (1 - t * 0.45), 0.016 * (1 - t * 0.4)))
-        add_loft(f"braid_{i}", pts, rads, "head", "hide", mat, parts, segs=6)
+        add_loft(f"braid_{i}", pts, rads, "head", "dark", mat, parts, segs=6)
     # Beads on a neck cord.
     cord_z = p["neck_z"] - 0.02
     add_loft(
@@ -1146,10 +1177,8 @@ def shade_texel(cell, pos, normal, ao, cavity, z0, z1, style, palette):
         col *= 0.9 + 0.2 * noise(pos[0] * 60, pos[2] * 60, 4)
     elif cell == "skin":
         col *= 0.95 + 0.1 * noise(pos[0] * 24, pos[2] * 24, 8)
-        if style == "hunter" and -normal[1] > 0.4 and z_norm > 0.72:
-            paint = math.sin(pos[0] * 22.0 + pos[2] * 8.0)
-            if paint > 0.55:
-                col = col.lerp(Vector((0.62, 0.28, 0.12)), 0.5)
+        # The height gain blows the crown out to a pale peg; rein it in.
+        col *= 1.04 - 0.13 * z_norm
     elif cell == "eye":
         col = Vector((0.08, 0.05, 0.04))
         if -normal[1] > 0.35:

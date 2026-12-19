@@ -9,6 +9,8 @@
   </head>
   <body>
     <canvas id="view"></canvas>
+    <div id="vignette" aria-hidden="true"></div>
+    <div id="crosshair" aria-hidden="true"></div>
 
     <div id="menu">
       <header class="mast">
@@ -58,13 +60,26 @@
           <button id="join" type="button">Join room</button>
           <input id="code" maxlength="4" autocomplete="off" spellcheck="false" placeholder="K7QH" aria-label="Room code" />
         </div>
+        <div class="mouse-row">
+          <label class="field mouse-mode">
+            <span>Mouse look</span>
+            <select id="look-mode">
+              <option value="drag">Drag (open cursor)</option>
+              <option value="lock">Pointer lock (FPS)</option>
+            </select>
+          </label>
+          <label class="field mouse-sens">
+            <span>Sensitivity <output id="sens-value">1.0×</output></span>
+            <input id="sensitivity" type="range" min="0.4" max="2.2" step="0.1" value="1" />
+          </label>
+        </div>
         <p id="room-info">
           Room <strong id="room-code">PUB1</strong>
           <span id="share">Shared savanna. When a room holds 6, the next traveler opens the next one.</span>
         </p>
         <p id="boot-status">Shaping the four bodies…</p>
         <button id="enter" class="enter" type="button" disabled>Enter the grass</button>
-        <p class="hint">WASD move &amp; strafe · LMB drag free look · RMB drag steer · L+R run · Wheel zoom · LMB target · RMB/F attack &amp; use · Shift run · V mic</p>
+        <p class="hint">WASD move &amp; strafe · LMB drag free look · RMB drag steer · L+R run · Wheel zoom · LMB target · RMB/F attack &amp; use · Shift run · V mic · Pointer lock: mouse steers, click acts at the crosshair, Esc opens this menu</p>
       </div>
     </div>
 

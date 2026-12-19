@@ -1020,9 +1020,9 @@ def build_outrunner():
     reset_scene()
     p = dict(
         hip_z=1.04, spine_z=1.18, chest_z=1.42, neck_z=1.68, head_z=1.80, head_top=2.10,
-        shoulder_x=0.20, shoulder_z=1.60, elbow_z=1.08, hand_z=0.62,
+        shoulder_x=0.215, shoulder_z=1.60, elbow_z=1.08, hand_z=0.62,
         hip_x=0.11, knee_z=0.52, ankle_z=0.07,
-        torso_r=0.16, neck_r=0.055, head_r=0.125, arm_r=0.045, thigh_r=0.075, shin_r=0.055,
+        torso_r=0.16, neck_r=0.055, head_r=0.148, arm_r=0.054, thigh_r=0.084, shin_r=0.06,
         head_scale=(0.78, 1.05, 1.15),
     )
     bones = humanoid_bones(p)
@@ -1034,13 +1034,13 @@ def build_outrunner():
     ))
     arm = build_armature(bones)
     palette = {
-        "skin": (0.62, 0.40, 0.26),
+        "skin": (0.60, 0.38, 0.23),
         "leather": (0.40, 0.22, 0.12),
         "bone": (0.86, 0.76, 0.56),
-        "cloth": (0.64, 0.32, 0.16),
+        "cloth": (0.47, 0.11, 0.05),
         "wood": (0.48, 0.30, 0.14),
         "dark": (0.12, 0.08, 0.06),
-        "hide": (0.50, 0.28, 0.14),
+        "hide": (0.46, 0.27, 0.13),
         "metal": (0.72, 0.52, 0.28),
         "horn": (0.34, 0.20, 0.12),
         "eye": (0.16, 0.09, 0.06),
@@ -1092,7 +1092,7 @@ def build_plainswalker():
         hip_z=1.12, spine_z=1.28, chest_z=1.55, neck_z=1.82, head_z=1.94, head_top=2.24,
         shoulder_x=0.40, shoulder_z=1.72, elbow_z=1.22, hand_z=0.82,
         hip_x=0.18, knee_z=0.58, ankle_z=0.08,
-        torso_r=0.28, neck_r=0.09, head_r=0.16, arm_r=0.08, thigh_r=0.12, shin_r=0.09,
+        torso_r=0.28, neck_r=0.09, head_r=0.172, arm_r=0.08, thigh_r=0.12, shin_r=0.09,
         head_scale=(1.15, 0.95, 1.05),
     )
     bones = humanoid_bones(p)
@@ -1103,14 +1103,14 @@ def build_plainswalker():
     ]
     arm = build_armature(bones)
     palette = {
-        "skin": (0.66, 0.48, 0.34),
+        "skin": (0.63, 0.45, 0.30),
         "leather": (0.42, 0.24, 0.14),
         "bone": (0.84, 0.74, 0.52),
-        "cloth": (0.55, 0.32, 0.16),
+        "cloth": (0.21, 0.25, 0.40),
         "wood": (0.40, 0.24, 0.12),
         "dark": (0.16, 0.10, 0.08),
-        "hide": (0.62, 0.38, 0.18),
-        "horn": (0.42, 0.28, 0.16),
+        "hide": (0.50, 0.42, 0.33),
+        "horn": (0.52, 0.42, 0.27),
         "metal": (0.55, 0.48, 0.32),
         "eye": (0.12, 0.08, 0.06),
         "catch": (0.96, 0.94, 0.88),
@@ -1169,7 +1169,7 @@ def build_bristle():
         hip_z=0.58, spine_z=0.70, chest_z=0.86, neck_z=1.00, head_z=1.06, head_top=1.30,
         shoulder_x=0.24, shoulder_z=0.94, elbow_z=0.68, hand_z=0.46,
         hip_x=0.13, knee_z=0.30, ankle_z=0.06,
-        torso_r=0.22, neck_r=0.07, head_r=0.145, arm_r=0.06, thigh_r=0.09, shin_r=0.07,
+        torso_r=0.22, neck_r=0.07, head_r=0.158, arm_r=0.066, thigh_r=0.09, shin_r=0.07,
         head_scale=(1.2, 0.95, 0.95),
     )
     bones = humanoid_bones(p)
@@ -1181,15 +1181,15 @@ def build_bristle():
     ))
     arm = build_armature(bones)
     palette = {
-        "skin": (0.68, 0.5, 0.4),
+        "skin": (0.64, 0.46, 0.33),
         "leather": (0.46, 0.28, 0.16),
         "bone": (0.84, 0.74, 0.56),
-        "cloth": (0.5, 0.28, 0.16),
+        "cloth": (0.30, 0.37, 0.15),
         "wood": (0.5, 0.32, 0.16),
         "dark": (0.14, 0.09, 0.08),
         "hide": (0.58, 0.34, 0.18),
         "horn": (0.36, 0.22, 0.14),
-        "quill": (0.32, 0.2, 0.12),
+        "quill": (0.20, 0.14, 0.08),
         "metal": (0.5, 0.42, 0.28),
         "eye": (0.1, 0.06, 0.05),
         "catch": (0.96, 0.93, 0.86),
@@ -1281,14 +1281,14 @@ def build_strider():
         "skin": (0.48, 0.32, 0.22),
         "leather": (0.40, 0.22, 0.12),
         "bone": (0.86, 0.78, 0.60),
-        "cloth": (0.55, 0.20, 0.14),
+        "cloth": (0.60, 0.18, 0.10),
         "wood": (0.42, 0.26, 0.14),
         "dark": (0.12, 0.10, 0.08),
         "hide": (0.58, 0.36, 0.18),
         "horn": (0.70, 0.58, 0.36),
         "quill": (0.30, 0.28, 0.16),
-        "scale": (0.40, 0.44, 0.26),
-        "belly": (0.74, 0.62, 0.40),
+        "scale": (0.34, 0.47, 0.20),
+        "belly": (0.78, 0.64, 0.38),
         "metal": (0.62, 0.54, 0.36),
     })
     parts = []
@@ -1343,7 +1343,7 @@ def build_strider():
     parts.append(add_box("saddle", (0, 0.08, 1.40), (0.28, 0.32, 0.08), "pelvis", "leather", mat))
     tube_bone(arm, "rider_hips", 0.07, 0.07, "cloth", mat, parts, segs=5)
     tube_bone(arm, "rider_spine", 0.07, 0.06, "cloth", mat, parts, segs=5)
-    parts.append(add_sphere("rider_head", (0, 0.05, 1.92), 0.09, "rider_head", "skin", mat, u=7, v=5))
+    parts.append(add_sphere("rider_head", (0, 0.05, 1.92), 0.105, "rider_head", "skin", mat, u=7, v=5))
     parts.append(add_sphere("rider_eye_l", (0.035, -0.02, 1.94), 0.016, "rider_head", "dark", mat, u=5, v=4))
     parts.append(add_sphere("rider_eye_r", (-0.035, -0.02, 1.94), 0.016, "rider_head", "dark", mat, u=5, v=4))
     for side in ("L", "R"):

@@ -57,24 +57,12 @@ export interface WorldHandles {
 
 const WOOD = new THREE.MeshStandardMaterial({ color: 0x6b4428, roughness: 0.9, metalness: 0 });
 const HIDE = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.92, metalness: 0 });
-const ROCK = new THREE.MeshStandardMaterial({ color: 0xa07858, roughness: 0.96, metalness: 0, vertexColors: true });
+const ROCK = new THREE.MeshStandardMaterial({ color: 0xa07858, roughness: 0.96, metalness: 0, vertexColors: true, flatShading: true });
 const BONE_MAT = new THREE.MeshStandardMaterial({ color: 0xd9c7a2, roughness: 0.8, metalness: 0 });
 const DARK_WOOD = new THREE.MeshStandardMaterial({ color: 0x4e301c, roughness: 0.88, metalness: 0 });
 
 function standard(color: number, roughness = 0.9): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
-}
-
-function paint(geo: THREE.BufferGeometry, color: THREE.Color): void {
-  const pos = geo.getAttribute('position');
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const n = 0.85 + ((i * 17) % 10) * 0.015;
-    colors[i * 3] = color.r * n;
-    colors[i * 3 + 1] = color.g * n;
-    colors[i * 3 + 2] = color.b * n;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
 export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): WorldHandles {
@@ -99,6 +87,8 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
   scene.add(shafts);
   scene.add(makeTerrain());
   scene.add(makeMesas());
+  scene.add(makeFarMesas());
+  scene.add(makeScree());
   scene.add(makeRiverRibbon());
   scene.add(makeWater());
   scene.add(makeTrees());
@@ -135,7 +125,7 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
 
   sun.target.position.set(0, 0, 0);
   scene.add(sun.target);
-  const sunDir = new THREE.Vector3(-58, 16, 12).normalize();
+  const sunDir = new THREE.Vector3(-50, 30, 13).normalize();
   const lightDir = sunDir.clone().multiplyScalar(-1);
   const shaftQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), lightDir);
 
@@ -155,8 +145,8 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
       props.bannerTime.value = time;
       const cover = cloudCover(time);
       this.sunDapple = 1 - cover * 0.62;
-      sun.intensity = 2.55 + 1.7 * this.sunDapple;
-      sunDir.set(-58, 16, 12).normalize();
+      sun.intensity = 2.2 + 1.15 * this.sunDapple;
+      sunDir.set(-50, 30, 13).normalize();
       lightDir.copy(sunDir).multiplyScalar(-1);
       shaftQuat.setFromUnitVectors(new THREE.Vector3(0, -1, 0), lightDir);
       sky.position.set(focus.x, 0, focus.z);
@@ -252,9 +242,9 @@ function makeSky(): THREE.Mesh {
     depthWrite: false,
     fog: false,
     uniforms: {
-      uTop: { value: new THREE.Color(0xf6d7a0) },
-      uMid: { value: new THREE.Color(0xf0c070) },
-      uHor: { value: new THREE.Color(0xe0b56a) },
+      uTop: { value: new THREE.Color(0x74a7cf) },
+      uMid: { value: new THREE.Color(0xe9c48f) },
+      uHor: { value: new THREE.Color(0xef9f52) },
       uSun: { value: new THREE.Vector3(-0.85, 0.35, 0.25).normalize() },
       uCam: { value: new THREE.Vector3() },
     },
@@ -276,13 +266,15 @@ function makeSky(): THREE.Mesh {
       void main() {
         vec3 dir = normalize(vWorld - uCam);
         float h = dir.y;
-        vec3 col = mix(uHor, uMid, smoothstep(-0.08, 0.22, h));
-        col = mix(col, uTop, smoothstep(0.18, 0.82, h));
+        vec3 col = mix(uHor, uMid, smoothstep(-0.06, 0.16, h));
+        col = mix(col, uTop, smoothstep(0.1, 0.62, h));
         float sunDot = max(dot(dir, normalize(uSun)), 0.0);
-        float mie = pow(sunDot, 6.0);
-        float core = pow(sunDot, 64.0);
-        col += vec3(1.0, 0.62, 0.28) * mie * 0.72;
-        col += vec3(1.0, 0.93, 0.72) * core;
+        float mie = pow(sunDot, 5.0);
+        float core = pow(sunDot, 240.0);
+        float halo = pow(sunDot, 24.0);
+        col += vec3(1.0, 0.55, 0.22) * mie * 0.34;
+        col += vec3(1.0, 0.72, 0.38) * halo * 0.3;
+        col += vec3(1.0, 0.9, 0.66) * core * 0.9;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -388,12 +380,12 @@ function makeClouds(): THREE.Mesh {
         if (alpha < 0.03) discard;
         vec3 dir = normalize(uSun);
         float rim = pow(max(dot(normalize(vWorld - uCam), dir), 0.0), 1.4);
-        vec3 shadowCol = vec3(0.48, 0.34, 0.26);
-        vec3 silver = vec3(0.93, 0.88, 0.8);
-        vec3 amber = vec3(1.0, 0.7, 0.32);
+        vec3 shadowCol = vec3(0.58, 0.47, 0.4);
+        vec3 silver = vec3(0.97, 0.94, 0.89);
+        vec3 amber = vec3(1.0, 0.72, 0.36);
         vec3 col = mix(shadowCol, mix(silver, amber, rim), 0.25 + 0.75 * rim);
-        col *= 0.9 + 0.15 * vShade;
-        gl_FragColor = vec4(col, alpha * 0.94);
+        col *= 0.92 + 0.13 * vShade;
+        gl_FragColor = vec4(col, alpha * 0.82);
       }
     `,
   });
@@ -410,11 +402,11 @@ function makeShafts(): THREE.Mesh {
   const uvs: number[] = [];
   const indices: number[] = [];
   const beams = [
-    { x: 0, z: 0, len: 110, r0: 1.6, r1: 16 },
-    { x: 9, z: -4, len: 100, r0: 1.1, r1: 12 },
-    { x: -11, z: 5, len: 104, r0: 1.2, r1: 13 },
-    { x: 4, z: 10, len: 90, r0: 0.8, r1: 9 },
-    { x: -5, z: -9, len: 96, r0: 0.9, r1: 10 },
+    { x: 0, z: 0, len: 48, r0: 1.6, r1: 10 },
+    { x: 9, z: -4, len: 44, r0: 1.1, r1: 8 },
+    { x: -11, z: 5, len: 45, r0: 1.2, r1: 8.5 },
+    { x: 4, z: 10, len: 40, r0: 0.8, r1: 6 },
+    { x: -5, z: -9, len: 42, r0: 0.9, r1: 7 },
   ];
   const segments = 8;
   const rings = 6;
@@ -488,7 +480,7 @@ function makeShafts(): THREE.Mesh {
         float occ = mix(1.0, 0.22, clamp(uCover, 0.0, 1.0));
         float alpha = fres * along * shimmer * dust * occ;
         if (alpha < 0.004) discard;
-        gl_FragColor = vec4(uColor * (0.9 + 0.45 * fres), alpha * 0.72);
+        gl_FragColor = vec4(uColor * (0.55 + 0.3 * fres), alpha * 0.08);
       }
     `,
   });
@@ -500,6 +492,12 @@ function makeShafts(): THREE.Mesh {
   return mesh;
 }
 
+function tintNoise(x: number, z: number): number {
+  let n = Math.imul(Math.floor(x * 2.7), 374761393) + Math.imul(Math.floor(z * 2.7), 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
 function terrainTint(x: number, z: number): THREE.Color {
   const road = roadMask(x, z);
   const bed = riverBed(x, z);
@@ -507,7 +505,11 @@ function terrainTint(x: number, z: number): THREE.Color {
   const hole = Math.hypot(x - HOLE.x, z - HOLE.z);
   const wet = hole < HOLE.radius ? 1 - hole / HOLE.radius : 0;
   const n = ((Math.sin(x * 0.17) + Math.cos(z * 0.13)) * 0.5 + 1) * 0.5;
-  const grass = new THREE.Color(0xd4b56a).lerp(new THREE.Color(0x8a7a3a), n);
+  // Mid-scale patchiness so the plain breaks into scrub, dust, and worn earth.
+  const patch = tintNoise(x, z) * 0.55 + tintNoise(x * 0.31 + 9, z * 0.31 + 4) * 0.45;
+  const grass = new THREE.Color(0xcfa856).lerp(new THREE.Color(0x7d7034), n);
+  grass.lerp(new THREE.Color(0x9c8448), Math.max(0, patch - 0.55) * 0.9);
+  grass.lerp(new THREE.Color(0x68803c), Math.max(0, 0.38 - patch) * 0.8);
   const packed = new THREE.Color(0x8a6a48);
   const crack = new THREE.Color(0xa07848).lerp(new THREE.Color(0x6a5038), n);
   const rock = new THREE.Color(0xb08a62);
@@ -520,10 +522,64 @@ function terrainTint(x: number, z: number): THREE.Color {
   return col;
 }
 
+/** Fine grain for the ground: speckles, pebbles, and dry blotches on a 6 m tile. */
+function makeGroundDetail(): THREE.CanvasTexture {
+  const s = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#f2ead9';
+  ctx.fillRect(0, 0, s, s);
+  let seed = 1234567;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) | 0;
+    return ((seed >>> 9) & 0xffff) / 0xffff;
+  };
+  // Soft broad blotches.
+  for (let i = 0; i < 46; i++) {
+    const x = rnd() * s;
+    const y = rnd() * s;
+    const r = 14 + rnd() * 42;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const tone = rnd() > 0.5 ? '190,164,120' : '226,208,168';
+    g.addColorStop(0, `rgba(${tone},${0.16 + rnd() * 0.14})`);
+    g.addColorStop(1, `rgba(${tone},0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // Speckle grain.
+  for (let i = 0; i < 5200; i++) {
+    const v = 150 + Math.floor(rnd() * 105);
+    ctx.fillStyle = `rgba(${v},${Math.floor(v * 0.86)},${Math.floor(v * 0.62)},${0.25 + rnd() * 0.4})`;
+    ctx.fillRect(rnd() * s, rnd() * s, 1 + rnd() * 1.6, 1 + rnd() * 1.6);
+  }
+  // Pebbles with a lit top edge.
+  for (let i = 0; i < 260; i++) {
+    const x = rnd() * s;
+    const y = rnd() * s;
+    const r = 0.8 + rnd() * 1.9;
+    ctx.fillStyle = 'rgba(112,88,60,0.55)';
+    ctx.beginPath();
+    ctx.arc(x, y + r * 0.3, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,246,224,0.5)';
+    ctx.beginPath();
+    ctx.arc(x - r * 0.25, y - r * 0.3, r * 0.75, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function makeTerrain(): THREE.Mesh {
   const seg = 120;
   const positions: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   for (let iz = 0; iz <= seg; iz++) {
     for (let ix = 0; ix <= seg; ix++) {
@@ -531,6 +587,7 @@ function makeTerrain(): THREE.Mesh {
       const z = -200 + (iz / seg) * 400;
       const y = terrainHeight(x, z);
       positions.push(x, y, z);
+      uvs.push(x / 6, z / 6);
       const c = terrainTint(x, z);
       colors.push(c.r, c.g, c.b);
     }
@@ -547,9 +604,10 @@ function makeTerrain(): THREE.Mesh {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, map: makeGroundDetail() });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = false;
@@ -558,7 +616,6 @@ function makeTerrain(): THREE.Mesh {
 
 function makeMesas(): THREE.Mesh {
   const geos: THREE.BufferGeometry[] = [];
-  const rock = new THREE.Color(0xc4845a);
   for (const m of MESAS) {
     const samples: number[] = [];
     for (let i = 0; i < 6; i++) {
@@ -570,19 +627,31 @@ function makeMesas(): THREE.Mesh {
     const top = base + m.h;
     const w = m.maxX - m.minX;
     const d = m.maxZ - m.minZ;
-    const geo = new THREE.BoxGeometry(w, top - base, d, 4, 1, 4);
+    const geo = new THREE.BoxGeometry(w, top - base, d, 4, 8, 4);
     const pos = geo.getAttribute('position');
     const colors = new Float32Array(pos.count * 3);
+    const bandA = new THREE.Color(0xb57a4e);
+    const bandB = new THREE.Color(0x8f5a34);
+    const capCol = new THREE.Color(0xd09a68);
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
+      const heightFrac = y / (top - base) + 0.5;
       if (y > (top - base) * 0.35) {
         pos.setY(i, y + Math.sin(pos.getX(i) * 0.35) * 0.8 + Math.cos(pos.getZ(i) * 0.28) * 0.6);
       }
-      const shade = 0.75 + ((i * 13) % 8) * 0.04;
-      const high = y > (top - base) * 0.3 ? 1.08 : 0.82;
-      colors[i * 3] = rock.r * shade * high;
-      colors[i * 3 + 1] = rock.g * shade * (high * 0.85);
-      colors[i * 3 + 2] = rock.b * shade * 0.75;
+      // Sedimentary strata: alternating bands up the face, pale caprock on top.
+      const band = Math.floor((y + (top - base) / 2) / 2.1) % 2;
+      const c = band === 0 ? bandA : bandB;
+      const shade = 0.82 + ((i * 13) % 8) * 0.03;
+      const baseShade = 0.66 + heightFrac * 0.42;
+      colors[i * 3] = c.r * shade * baseShade * 1.3;
+      colors[i * 3 + 1] = c.g * shade * baseShade * 1.3;
+      colors[i * 3 + 2] = c.b * shade * baseShade * 1.3;
+      if (heightFrac > 0.93) {
+        colors[i * 3] = capCol.r;
+        colors[i * 3 + 1] = capCol.g;
+        colors[i * 3 + 2] = capCol.b;
+      }
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.translate((m.minX + m.maxX) / 2, (base + top) / 2, (m.minZ + m.maxZ) / 2);
@@ -606,6 +675,86 @@ function makeMesas(): THREE.Mesh {
   const mesh = new THREE.Mesh(merged, ROCK);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Fallen rock aprons hugging each mesa foot, so the cliffs land in the plain. */
+function makeScree(): THREE.InstancedMesh {
+  const geo = new THREE.IcosahedronGeometry(0.7, 0);
+  geo.scale(1.25, 0.7, 1.0);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x96603e, roughness: 0.97, metalness: 0, flatShading: true });
+  let seed = 987654;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) | 0;
+    return ((seed >>> 9) & 0xffff) / 0xffff;
+  };
+  const spots: { x: number; z: number; rot: number; s: number }[] = [];
+  for (const m of MESAS) {
+    const per = 26;
+    for (let i = 0; i < per; i++) {
+      const side = Math.floor(rnd() * 4);
+      const t = rnd();
+      const out = 1.5 + rnd() * 7;
+      let x = 0;
+      let z = 0;
+      if (side === 0) { x = m.minX + t * (m.maxX - m.minX); z = m.minZ - out; }
+      else if (side === 1) { x = m.minX + t * (m.maxX - m.minX); z = m.maxZ + out; }
+      else if (side === 2) { x = m.minX - out; z = m.minZ + t * (m.maxZ - m.minZ); }
+      else { x = m.maxX + out; z = m.minZ + t * (m.maxZ - m.minZ); }
+      if (Math.abs(x) > 196 || Math.abs(z) > 196) continue;
+      spots.push({ x, z, rot: rnd() * Math.PI * 2, s: 0.35 + rnd() * 1.15 });
+    }
+  }
+  const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  spots.forEach((r, i) => {
+    dummy.position.set(r.x, terrainHeight(r.x, r.z) + 0.05, r.z);
+    dummy.rotation.set(rnd() * 0.4, r.rot, rnd() * 0.4);
+    dummy.scale.set(r.s, r.s * 0.75, r.s * 0.9);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+/** Silhouette ranges beyond the playable edge, so the horizon has somewhere to go. */
+function makeFarMesas(): THREE.Mesh {
+  const geos: THREE.BufferGeometry[] = [];
+  const specs: [number, number, number, number, number][] = [
+    // angle(rad), distance, width, height, depth — sunk deep so the base
+    // never floats above a dipping sightline.
+    [-2.85, 390, 220, 32, 60],
+    [-2.2, 420, 170, 27, 55],
+    [-1.45, 400, 240, 36, 70],
+    [-0.6, 430, 180, 28, 60],
+    [0.15, 395, 210, 31, 65],
+    [0.95, 415, 160, 26, 50],
+    [1.7, 390, 230, 33, 60],
+    [2.5, 425, 170, 27, 55],
+    [3.1, 400, 200, 30, 60],
+  ];
+  for (const [a, dist, w, h, d] of specs) {
+    const g = new THREE.BoxGeometry(w, h, d, 3, 1, 1);
+    const gp = g.getAttribute('position');
+    for (let i = 0; i < gp.count; i++) {
+      if (gp.getY(i) > 0) {
+        gp.setY(i, gp.getY(i) + Math.sin(gp.getX(i) * 0.05 + dist) * 4.5);
+      }
+    }
+    g.computeVertexNormals();
+    g.translate(Math.cos(a) * dist, h / 2 - 16, Math.sin(a) * dist);
+    geos.push(g.getIndex() ? g.toNonIndexed() : g);
+  }
+  const merged = mergeGeometries(geos, false)!;
+  // Unlit and pre-hazed: a fixed dusty rust that sits in the distance dust
+  // instead of catching the full sun like the near cliffs do. Fog must NOT
+  // apply — at 400 m the fog would repaint them solid cream.
+  const mat = new THREE.MeshBasicMaterial({ color: 0x8a5a30, fog: false });
+  const mesh = new THREE.Mesh(merged, mat);
+  mesh.frustumCulled = false;
   return mesh;
 }
 
@@ -648,11 +797,11 @@ function makeWater(): THREE.Mesh {
   geo.rotateX(-Math.PI / 2);
   const y = holeWaterY();
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x6e8c78,
-    roughness: 0.16,
-    metalness: 0.08,
+    color: 0x4d7a6e,
+    roughness: 0.1,
+    metalness: 0.05,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.88,
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = waterTime;
@@ -672,36 +821,86 @@ function makeWater(): THREE.Mesh {
 }
 
 function makeTreeGeometry(): THREE.BufferGeometry {
-  const trunk = new THREE.CylinderGeometry(0.11, 0.18, 2.5, 6);
-  trunk.translate(0, 1.25, 0);
-  const pos = trunk.getAttribute('position');
-  for (let i = 0; i < pos.count; i++) {
-    if (pos.getY(i) > 1.6) {
-      pos.setX(i, pos.getX(i) + 0.18);
-      pos.setZ(i, pos.getZ(i) - 0.08);
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.09, 0.22, 2.3, 7);
+  trunk.translate(0, 1.15, 0);
+  const tp = trunk.getAttribute('position');
+  for (let i = 0; i < tp.count; i++) {
+    const y = tp.getY(i);
+    if (y > 0.9) {
+      const k = (y - 0.9) / 1.4;
+      tp.setX(i, tp.getX(i) + 0.3 * k * k);
+      tp.setZ(i, tp.getZ(i) - 0.12 * k * k);
     }
   }
-  const canopy = new THREE.CylinderGeometry(1.55, 1.75, 0.32, 8);
-  canopy.translate(0.15, 2.55, -0.05);
-  const cap2 = new THREE.CylinderGeometry(1.05, 1.2, 0.22, 7);
-  cap2.translate(-0.35, 2.72, 0.25);
-  const merged = mergeGeometries([trunk, canopy, cap2], false)!;
-  paint(merged, new THREE.Color(0x6a7030));
-  // Trunk vertices are lower; recolor them browner.
+  parts.push(trunk);
+  // Forked limbs reaching out under the canopy.
+  const limbs: [number, number, number][] = [
+    [0.95, 0.5, 0.1],
+    [-0.85, 0.45, 0.42],
+    [0.1, 0.55, -0.95],
+  ];
+  for (const [lx, ly, lz] of limbs) {
+    const limb = new THREE.CylinderGeometry(0.035, 0.075, 1.35, 5);
+    limb.translate(0, 0.67, 0);
+    const dir = new THREE.Vector3(lx, ly + 0.75, lz).normalize();
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    limb.applyQuaternion(quat);
+    limb.translate(0.3, 2.18, -0.12);
+    parts.push(limb);
+  }
+  // Layered canopy: three flattened, noise-ruffled crowns.
+  const crowns: [number, number, number, number][] = [
+    [0.35, 2.95, -0.1, 1.85],
+    [-0.75, 2.78, 0.45, 1.25],
+    [0.95, 2.72, 0.55, 1.1],
+  ];
+  for (const [cx, cy, cz, r] of crowns) {
+    const crown = new THREE.IcosahedronGeometry(r, 1);
+    crown.scale(1, 0.34, 1);
+    const cp = crown.getAttribute('position');
+    for (let i = 0; i < cp.count; i++) {
+      const vx = cp.getX(i);
+      const vy = cp.getY(i);
+      const vz = cp.getZ(i);
+      const n = Math.sin(vx * 4.1 + cz) * Math.cos(vz * 3.3 + cx) * 0.14 + Math.sin(vy * 6.0) * 0.05;
+      const len = Math.hypot(vx, vz) || 1;
+      cp.setX(i, vx + (vx / len) * n);
+      cp.setZ(i, vz + (vz / len) * n);
+      cp.setY(i, vy + n * 0.4);
+    }
+    crown.translate(cx, cy, cz);
+    parts.push(crown);
+  }
+  const merged = mergeGeometries(parts.map((g) => (g.getIndex() ? g.toNonIndexed() : g)), false)!;
+  // Color: bark low, canopy a deep olive that dries to gold at the rim.
   const p = merged.getAttribute('position');
-  const c = merged.getAttribute('color');
+  const colors = new Float32Array(p.count * 3);
+  const deep = new THREE.Color(0x4e6329);
+  const dry = new THREE.Color(0x9aa04c);
+  const barkCol = new THREE.Color(0x4c3220);
+  const tmp = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
-    if (p.getY(i) < 2.15) {
-      c.setXYZ(i, 0.32, 0.2, 0.1);
+    const y = p.getY(i);
+    if (y < 2.2) {
+      tmp.copy(barkCol).multiplyScalar(0.85 + ((i * 13) % 7) * 0.04);
+    } else {
+      const rim = Math.min(1, Math.hypot(p.getX(i) - 0.2, p.getZ(i)) / 2.1);
+      tmp.copy(deep).lerp(dry, rim * 0.75 + ((i * 29) % 10) * 0.02);
+      if (y < 2.45) tmp.multiplyScalar(0.72);
     }
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
   }
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.computeVertexNormals();
   return merged;
 }
 
 function makeTrees(): THREE.InstancedMesh {
   const geo = makeTreeGeometry();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true });
   const trees = getDressing().trees;
   const mesh = new THREE.InstancedMesh(geo, mat, trees.length);
   mesh.castShadow = true;
@@ -720,9 +919,17 @@ function makeTrees(): THREE.InstancedMesh {
 }
 
 function makeRocks(): THREE.InstancedMesh {
-  const geo = new THREE.IcosahedronGeometry(0.7, 0);
-  geo.scale(1.3, 0.72, 1.05);
-  const mat = standard(0x7d4a3c, 0.95);
+  const geo = new THREE.IcosahedronGeometry(0.7, 1);
+  const rp = geo.getAttribute('position');
+  for (let i = 0; i < rp.count; i++) {
+    const vx = rp.getX(i);
+    const vy = rp.getY(i);
+    const vz = rp.getZ(i);
+    const n = 1 + (Math.sin(vx * 5.3) * Math.cos(vz * 4.1) + Math.sin(vy * 6.7)) * 0.09;
+    rp.setXYZ(i, vx * n * 1.3, vy * n * 0.72, vz * n * 1.05);
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8a5a40, roughness: 0.95, metalness: 0, flatShading: true });
   const rocks = getDressing().rocks;
   const mesh = new THREE.InstancedMesh(geo, mat, rocks.length);
   mesh.castShadow = true;
@@ -740,10 +947,19 @@ function makeRocks(): THREE.InstancedMesh {
 }
 
 function makeBones(): THREE.InstancedMesh {
-  const a = new THREE.BoxGeometry(0.55, 0.08, 0.08);
-  const b = new THREE.BoxGeometry(0.12, 0.08, 0.22);
-  b.translate(0.2, 0, 0);
-  const geo = mergeGeometries([a, b], false)!;
+  // A long bone: knobby ends on a slim shaft, not a crate slat.
+  const shaft = new THREE.CylinderGeometry(0.045, 0.055, 0.62, 6);
+  shaft.rotateZ(Math.PI / 2);
+  const knobs: THREE.BufferGeometry[] = [shaft];
+  for (const sx of [-0.31, 0.31]) {
+    for (const sz of [-0.055, 0.055]) {
+      const knob = new THREE.SphereGeometry(0.085, 6, 5);
+      knob.translate(sx, 0, sz);
+      knobs.push(knob);
+    }
+  }
+  const geo = mergeGeometries(knobs.map((g) => (g.getIndex() ? g.toNonIndexed() : g)), false)!;
+  geo.computeVertexNormals();
   const bones = getDressing().bones;
   const mesh = new THREE.InstancedMesh(geo, BONE_MAT, bones.length);
   mesh.castShadow = false;
@@ -760,9 +976,18 @@ function makeBones(): THREE.InstancedMesh {
 }
 
 function makeMounds(): THREE.InstancedMesh {
-  const geo = new THREE.ConeGeometry(0.7, 1.5, 6);
+  const geo = new THREE.ConeGeometry(0.7, 1.5, 7);
   geo.translate(0, 0.75, 0);
-  const mat = standard(0x8d5a38, 0.95);
+  const mp = geo.getAttribute('position');
+  for (let i = 0; i < mp.count; i++) {
+    const y = mp.getY(i);
+    if (y > 0.1 && y < 1.4) {
+      mp.setX(i, mp.getX(i) * (1 + Math.sin(y * 5.0) * 0.08));
+      mp.setZ(i, mp.getZ(i) * (1 + Math.cos(y * 4.0) * 0.08));
+    }
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8d5a38, roughness: 0.95, metalness: 0, flatShading: true });
   const mounds = getDressing().mounds;
   const mesh = new THREE.InstancedMesh(geo, mat, mounds.length);
   mesh.castShadow = false;
@@ -986,6 +1211,7 @@ function grassMaterial(time: { value: number }): THREE.MeshStandardMaterial {
     roughness: 0.95,
     metalness: 0,
     side: THREE.DoubleSide,
+    vertexColors: true,
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
@@ -1012,18 +1238,30 @@ function grassMaterial(time: { value: number }): THREE.MeshStandardMaterial {
 }
 
 function makeGrass(time: { value: number }): THREE.InstancedMesh {
-  const card = new THREE.PlaneGeometry(0.38, 0.72, 1, 3);
-  card.translate(0, 0.36, 0);
+  const card = new THREE.PlaneGeometry(0.3, 0.55, 1, 3);
+  card.translate(0, 0.27, 0);
   const cross = card.clone();
   cross.rotateY(Math.PI / 2);
   const geo = mergeGeometries([card, cross], false)!;
+  // Root-to-tip gradient: shaded base, sunlit straw tip.
+  const gp = geo.getAttribute('position');
+  const guv = geo.getAttribute('uv');
+  const gcol = new Float32Array(gp.count * 3);
+  for (let i = 0; i < gp.count; i++) {
+    const t = guv.getY(i);
+    const shade = 0.5 + t * 0.55;
+    gcol[i * 3] = shade;
+    gcol[i * 3 + 1] = shade * (0.94 + t * 0.06);
+    gcol[i * 3 + 2] = shade * 0.82;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(gcol, 3));
   const count = 2600;
   const mesh = new THREE.InstancedMesh(geo, grassMaterial(time), count);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   const dummy = new THREE.Object3D();
-  const gold = new THREE.Color(0xd2ae4e);
-  const olive = new THREE.Color(0x6e6c2c);
+  const gold = new THREE.Color(0xc39f42);
+  const olive = new THREE.Color(0x64682c);
   let placed = 0;
   let guard = 0;
   while (placed < count && guard < count * 12) {
@@ -1042,6 +1280,8 @@ function makeGrass(time: { value: number }): THREE.InstancedMesh {
     dummy.updateMatrix();
     mesh.setMatrixAt(placed, dummy.matrix);
     const col = gold.clone().lerp(olive, (guard % 17) / 16);
+    if (guard % 11 === 0) col.lerp(new THREE.Color(0x77813a), 0.55);
+    if (guard % 7 === 0) col.multiplyScalar(0.8);
     mesh.setColorAt(placed, col);
     placed++;
   }
@@ -1179,40 +1419,94 @@ function makeDust(): THREE.Points {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const dot = document.createElement('canvas');
+  dot.width = 32;
+  dot.height = 32;
+  const dctx = dot.getContext('2d')!;
+  const dg = dctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+  dg.addColorStop(0, 'rgba(255,240,214,1)');
+  dg.addColorStop(0.4, 'rgba(255,240,214,0.5)');
+  dg.addColorStop(1, 'rgba(255,240,214,0)');
+  dctx.fillStyle = dg;
+  dctx.fillRect(0, 0, 32, 32);
   const mat = new THREE.PointsMaterial({
     color: 0xe6c49a,
-    size: 0.08,
+    size: 0.07,
+    map: new THREE.CanvasTexture(dot),
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.42,
     depthWrite: false,
   });
   return new THREE.Points(geo, mat);
 }
 
 function makeCreatures(): { birds: THREE.InstancedMesh; beasts: THREE.InstancedMesh; update(time: number): void } {
-  const body = new THREE.SphereGeometry(0.18, 6, 4);
-  body.scale(0.6, 0.35, 1);
-  const wing = new THREE.BoxGeometry(0.7, 0.04, 0.22);
-  const geo = mergeGeometries([body, wing], false)!;
-  const birdMat = standard(0x3e342c, 0.7);
+  // Bird: body, swept wings, tail fan — reads as a bird at 30 m, not a smudge.
+  const body = new THREE.SphereGeometry(0.18, 7, 5);
+  body.scale(0.62, 0.38, 1.15);
+  const wingL = new THREE.BoxGeometry(0.78, 0.03, 0.3);
+  wingL.translate(0.42, 0.05, -0.02);
+  wingL.rotateZ(0.1);
+  const wingR = new THREE.BoxGeometry(0.78, 0.03, 0.3);
+  wingR.translate(-0.42, 0.05, -0.02);
+  wingR.rotateZ(-0.1);
+  const tail = new THREE.BoxGeometry(0.26, 0.02, 0.3);
+  tail.translate(0, 0.02, -0.32);
+  const geo = mergeGeometries([body, wingL, wingR, tail].map((g) => (g.getIndex() ? g.toNonIndexed() : g)), false)!;
+  geo.computeVertexNormals();
+  const birdMat = new THREE.MeshStandardMaterial({ color: 0x453a2e, roughness: 0.7, flatShading: true });
   const birds = new THREE.InstancedMesh(geo, birdMat, 9);
   birds.castShadow = false;
   birds.userData.pickKind = 'bird';
-  const beastBody = new THREE.BoxGeometry(1.1, 0.55, 0.45);
-  beastBody.translate(0, 0.7, 0);
-  const head = new THREE.BoxGeometry(0.28, 0.22, 0.4);
-  head.translate(0.55, 0.85, 0);
-  const leg = new THREE.BoxGeometry(0.1, 0.45, 0.1);
-  const legs: THREE.BufferGeometry[] = [beastBody, head];
-  for (const sx of [-0.35, 0.35]) {
-    for (const sz of [-0.14, 0.14]) {
+  // Grazer: barrel body on legs, horned head, pale belly, dark back.
+  const beastParts: THREE.BufferGeometry[] = [];
+  const beastBody = new THREE.BoxGeometry(0.52, 0.58, 1.15);
+  beastBody.translate(0, 0.78, 0);
+  beastParts.push(beastBody);
+  const neck = new THREE.BoxGeometry(0.3, 0.42, 0.34);
+  neck.translate(0, 0.95, 0.62);
+  beastParts.push(neck);
+  const head = new THREE.BoxGeometry(0.26, 0.24, 0.46);
+  head.translate(0, 1.08, 0.85);
+  beastParts.push(head);
+  for (const sx of [-1, 1]) {
+    const horn = new THREE.ConeGeometry(0.045, 0.34, 5);
+    horn.rotateX(-0.5);
+    horn.rotateZ(sx * -0.35);
+    horn.translate(sx * 0.13, 1.28, 0.78);
+    beastParts.push(horn);
+    const ear = new THREE.BoxGeometry(0.14, 0.04, 0.08);
+    ear.translate(sx * 0.2, 1.14, 0.72);
+    beastParts.push(ear);
+  }
+  const tailB = new THREE.BoxGeometry(0.05, 0.5, 0.05);
+  tailB.translate(0, 0.72, -0.62);
+  beastParts.push(tailB);
+  const leg = new THREE.BoxGeometry(0.09, 0.52, 0.09);
+  for (const sx of [-0.17, 0.17]) {
+    for (const sz of [-0.42, 0.42]) {
       const l = leg.clone();
-      l.translate(sx, 0.22, sz);
-      legs.push(l);
+      l.translate(sx, 0.26, sz);
+      beastParts.push(l);
     }
   }
-  const beastGeo = mergeGeometries(legs, false)!;
-  const beastMat = standard(0x6a5438, 0.9);
+  const beastGeo = mergeGeometries(beastParts.map((g) => (g.getIndex() ? g.toNonIndexed() : g)), false)!;
+  const bp = beastGeo.getAttribute('position');
+  const bcol = new Float32Array(bp.count * 3);
+  const back = new THREE.Color(0x6a4c30);
+  const belly = new THREE.Color(0xa8845c);
+  const btmp = new THREE.Color();
+  for (let i = 0; i < bp.count; i++) {
+    const y = bp.getY(i);
+    btmp.copy(belly).lerp(back, THREE.MathUtils.clamp((y - 0.55) / 0.6, 0, 1));
+    if (y > 1.2) btmp.multiplyScalar(0.8);
+    bcol[i * 3] = btmp.r;
+    bcol[i * 3 + 1] = btmp.g;
+    bcol[i * 3 + 2] = btmp.b;
+  }
+  beastGeo.setAttribute('color', new THREE.BufferAttribute(bcol, 3));
+  beastGeo.computeVertexNormals();
+  const beastMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
   const beasts = new THREE.InstancedMesh(beastGeo, beastMat, 3);
   beasts.castShadow = false;
   beasts.userData.pickKind = 'beast';

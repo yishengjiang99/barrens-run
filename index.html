@@ -79,7 +79,7 @@
         </p>
         <p id="boot-status">Shaping the four bodies…</p>
         <button id="enter" class="enter" type="button" disabled>Enter the grass</button>
-        <p class="hint">W/S move · A/D turn · Q/E strafe · Drag or pointer-lock look · L+R run · Wheel zoom · LMB target · RMB/F attack &amp; use · Shift run · Ctrl sneak · V mic · Esc opens this menu</p>
+        <p class="hint">W/S move · A/D turn · Q/E strafe · Hold LMB dig · RMB place · 1-9 hotbar · I pack · G creative · Shift run · Ctrl sneak · V mic · Esc opens this menu</p>
       </div>
     </div>
 
@@ -93,6 +93,17 @@
       <canvas id="map" width="168" height="168" aria-label="Minimap"></canvas>
       <div id="prompt" hidden></div>
       <div id="toast" hidden></div>
+      <div id="mode-label">Survival</div>
+      <div id="hotbar" aria-label="Hotbar"></div>
+    </div>
+
+    <div id="inventory" hidden>
+      <h2>Pack</h2>
+      <div id="inv-grid"></div>
+      <h3 id="craft-title">Crafting</h3>
+      <div id="craft-grid"></div>
+      <p id="craft-result">Empty</p>
+      <button id="craft-btn" type="button">Craft</button>
     </div>
 
     <div id="audio-controls">
@@ -114,6 +125,9 @@
         <button id="btn-attack" class="round" type="button">Strike</button>
         <button id="btn-use" class="round" type="button">Use</button>
         <button id="btn-jump" class="round" type="button">Jump</button>
+        <button id="btn-dig" class="round" type="button">Dig</button>
+        <button id="btn-place" class="round" type="button">Place</button>
+        <button id="btn-inv" type="button">Pack</button>
       </div>
     </div>
 

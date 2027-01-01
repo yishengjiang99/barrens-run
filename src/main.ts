@@ -14,6 +14,9 @@ import { ProximityVoice } from './voice';
 import { FIRST_PUBLIC_ROOM, ROOM_CAPACITY, clientRoomAfterFull } from './rooms';
 import { computeSpatialParams } from './spatial';
 import { CAMP, HOLE, MESAS, lobbySlot, lobbySpawn, resolveCollision, smoothstep, terrainHeight } from './terrain';
+import { BLOCK, BLOCK_INFO, HOTBAR_DEFAULTS } from './blocks';
+import { Pack } from './pack';
+import { VOXEL_RADIUS, VoxelWorld, type VoxelHit } from './voxels';
 import { OASIS_BRIDGE, OVERLOOK_PLATEAU, ZONES, dominantZone, zoneWeights } from './zones';
 import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
 
@@ -98,6 +101,11 @@ type Selection = {
 };
 let selection: Selection | null = null;
 const world: WorldHandles = buildWorld(scene, sun);
+const voxels = new VoxelWorld();
+const pack = new Pack();
+scene.add(voxels.mesh);
+scene.add(voxels.highlight);
+world.voxelRadius.value = VOXEL_RADIUS;
 const input = new Input(canvas);
 const audio = new SavannaAudio();
 const net = new RoomClient();
@@ -107,6 +115,8 @@ const bootSeat = lobbySpawn(crypto.getRandomValues(new Uint32Array(1))[0] % 6);
 const player = {
   x: bootSeat.x,
   y: terrainHeight(bootSeat.x, bootSeat.z),
+  flying: false,
+  creative: false,
   z: bootSeat.z,
   yaw: 0,
   vy: 0,
@@ -260,6 +270,9 @@ net.onRoomFull = (room) => {
 };
 const sfxReceived: SfxEvent[] = [];
 let sfxSeq = 1;
+net.onBlock = (edit) => {
+  voxels.applyRemote(edit.x, edit.y, edit.z, edit.id);
+};
 net.onSfx = (event) => {
   const key = `${event.from}:${event.seq}`;
   if (sfxReceived.some((item) => `${item.from}:${item.seq}` === key)) return;
@@ -383,7 +396,7 @@ function settleLobby(id: string): void {
   const spot = lobbySpawn(lobbySlot(id));
   player.x = spot.x;
   player.z = spot.z;
-  player.y = terrainHeight(spot.x, spot.z);
+  player.y = voxels.groundHeight(spot.x, spot.z);
   player.grounded = true;
   player.vy = 0;
   camYaw = spot.camYaw;
@@ -727,6 +740,189 @@ function updatePrompt(): void {
   document.getElementById('btn-use')?.classList.toggle('ready', !!near);
 }
 
+const lookDir = new THREE.Vector3();
+const eye = new THREE.Vector3();
+let voxelHit: VoxelHit | null = null;
+let breakState: { key: string; x: number; y: number; z: number; id: number; progress: number; need: number } | null = null;
+let lastPlace = 0;
+let lastSpaceTap = 0;
+let invOpen = false;
+let touchDig = false;
+
+function aimHit(): VoxelHit | null {
+  eye.set(player.x, player.y + 1.45, player.z);
+  camera.getWorldDirection(lookDir);
+  return voxels.raycast(eye, lookDir, 6);
+}
+
+function breakBlock(hit: VoxelHit): void {
+  if (!voxels.setBlock(hit.x, hit.y, hit.z, BLOCK.AIR)) return;
+  const drop = BLOCK_INFO[hit.blockId]?.drop ?? BLOCK.AIR;
+  if (!player.creative && drop !== BLOCK.AIR) pack.add(drop, 1);
+  pack.save();
+  net.sendBlock(hit.x, hit.y, hit.z, BLOCK.AIR);
+  audio.playSpatial('interact_drum', { x: hit.x + 0.5, y: hit.y + 0.5, z: hit.z + 0.5 }, 0.55);
+}
+
+function placeBlock(): void {
+  const now = performance.now();
+  if (now - lastPlace < 110) return;
+  lastPlace = now;
+  const hit = voxelHit ?? aimHit();
+  if (!hit) return;
+  if (hit.blockId === BLOCK.CRAFTING_TABLE) {
+    pack.tableOpen = true;
+    invOpen = true;
+    renderPack();
+    return;
+  }
+  const id = pack.selectedBlock();
+  if (!player.creative && pack.count(id) <= 0) {
+    showToast('No blocks left in that slot.');
+    return;
+  }
+  const px = hit.placeX;
+  const py = hit.placeY;
+  const pz = hit.placeZ;
+  if (voxels.collides(player.x, player.y, player.z, 0.4, 1.6)
+    && px === Math.floor(player.x) && pz === Math.floor(player.z)
+    && py >= Math.floor(player.y) && py <= Math.floor(player.y + 1.6)) {
+    return;
+  }
+  if (Math.hypot(px + 0.5 - player.x, pz + 0.5 - player.z) < 0.7 && py >= Math.floor(player.y) && py <= Math.floor(player.y + 1.5)) return;
+  const existing = voxels.getBlock(px, py, pz);
+  if (existing !== BLOCK.AIR) return;
+  if (!voxels.setBlock(px, py, pz, id)) return;
+  if (!player.creative) pack.remove(id, 1);
+  pack.save();
+  net.sendBlock(px, py, pz, id);
+  audio.playSpatial('land', { x: px + 0.5, y: py + 0.5, z: pz + 0.5 }, 0.45);
+  renderPack();
+}
+
+function updateVoxels(dt: number): void {
+  voxelHit = aimHit();
+  const digging = (input.lmb || touchDig) && !!voxelHit;
+  if (!digging) {
+    breakState = null;
+    voxels.setHighlight(voxelHit, 0);
+  } else if (voxelHit) {
+    const key = `${voxelHit.x},${voxelHit.y},${voxelHit.z}`;
+    if (!breakState || breakState.key !== key) {
+      const hard = BLOCK_INFO[voxelHit.blockId]?.hardness ?? 0.5;
+      breakState = {
+        key,
+        x: voxelHit.x,
+        y: voxelHit.y,
+        z: voxelHit.z,
+        id: voxelHit.blockId,
+        progress: 0,
+        need: player.creative ? 0.05 : Math.max(0.12, hard * 0.35),
+      };
+    }
+    breakState.progress += dt;
+    voxels.setHighlight(voxelHit, breakState.progress / breakState.need);
+    if (breakState.progress >= breakState.need) {
+      breakBlock({ ...voxelHit, x: breakState.x, y: breakState.y, z: breakState.z, blockId: breakState.id });
+      breakState = null;
+      renderPack();
+    }
+  }
+  if (input.rmb && !inventoryOpen()) {
+    // Hold-to-place is handled on the click edge in onAct; keep the flag from swinging.
+  }
+  renderPack();
+}
+
+function inventoryOpen(): boolean {
+  return invOpen;
+}
+
+function renderPack(): void {
+  const bar = document.getElementById('hotbar');
+  if (bar) {
+    if (!bar.childElementCount) {
+      HOTBAR_DEFAULTS.forEach((_id, i) => {
+        const slot = document.createElement('button');
+        slot.type = 'button';
+        slot.className = 'hotbar-slot';
+        slot.dataset.slot = String(i);
+        slot.innerHTML = `<span class="slot-index">${i + 1}</span><span class="slot-name"></span><span class="slot-count"></span>`;
+        slot.addEventListener('click', () => {
+          pack.selected = i;
+          pack.save();
+          renderPack();
+        });
+        bar.appendChild(slot);
+      });
+    }
+    [...bar.children].forEach((node, i) => {
+      const id = HOTBAR_DEFAULTS[i];
+      const el = node as HTMLElement;
+      el.classList.toggle('selected', i === pack.selected);
+      const name = el.querySelector('.slot-name');
+      const count = el.querySelector('.slot-count');
+      if (name) name.textContent = BLOCK_INFO[id].name;
+      if (count) count.textContent = player.creative ? '∞' : String(pack.count(id));
+    });
+  }
+  const inv = document.getElementById('inventory');
+  if (inv) inv.hidden = !invOpen;
+  const mode = document.getElementById('mode-label');
+  if (mode) mode.textContent = `${player.creative ? 'Creative' : 'Survival'}${player.flying ? ' · Fly' : ''}`;
+  const grid = document.getElementById('inv-grid');
+  if (grid && invOpen) {
+    grid.replaceChildren();
+    for (const id of HOTBAR_DEFAULTS) {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'inv-cell';
+      cell.textContent = `${BLOCK_INFO[id].name} ${player.creative ? '∞' : pack.count(id)}`;
+      cell.addEventListener('click', () => {
+        const empty = pack.tableOpen ? pack.craft.findIndex((v) => !v) : [0, 1, 3, 4].find((i) => !pack.craft[i]);
+        if (empty == null || empty < 0) return;
+        if (!player.creative && !pack.remove(id, 1)) return;
+        pack.craft[empty] = id;
+        renderCraft();
+        renderPack();
+      });
+      grid.appendChild(cell);
+    }
+    renderCraft();
+  }
+}
+
+function renderCraft(): void {
+  const grid = document.getElementById('craft-grid');
+  const result = document.getElementById('craft-result');
+  if (!grid) return;
+  grid.classList.toggle('table', pack.tableOpen);
+  grid.replaceChildren();
+  const indexes = pack.tableOpen ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : [0, 1, 3, 4];
+  for (const i of indexes) {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'craft-slot';
+    const id = pack.craft[i];
+    cell.textContent = id ? BLOCK_INFO[id].name : '';
+    cell.addEventListener('click', () => {
+      if (!id) return;
+      pack.add(id, 1);
+      pack.craft[i] = 0;
+      renderPack();
+    });
+    grid.appendChild(cell);
+  }
+  const made = pack.preview();
+  if (result) result.textContent = made ? `${BLOCK_INFO[made.out].name} ×${made.count}` : 'Empty';
+}
+
+function toggleInventory(force?: boolean): void {
+  invOpen = force ?? !invOpen;
+  if (!invOpen) pack.tableOpen = false;
+  renderPack();
+}
+
 function wrapAngle(angle: number): number {
   let x = angle;
   while (x > Math.PI) x -= Math.PI * 2;
@@ -804,29 +1000,44 @@ function updatePlayer(dt: number): void {
   }
   player.x = resolved.x;
   player.z = resolved.z;
+  if (voxels.collides(player.x, player.y + 0.05, player.z, 0.36, 1.55)) {
+    player.x = resolved.x - move.x * speed * dt;
+    player.z = resolved.z - move.z * speed * dt;
+  }
 
-  const ground = terrainHeight(player.x, player.z);
+  voxels.follow(player.x, player.z);
+  world.voxelFocus.set(player.x, 0, player.z);
+  const ground = voxels.groundHeight(player.x, player.z);
   const wasGrounded = player.grounded;
   let jumped = false;
-  if (input.jumpQueued && player.grounded) {
-    player.y = Math.max(player.y, ground);
-    player.vy = 5.4;
-    player.grounded = false;
-    jumped = true;
-  }
-  input.jumpQueued = false;
-  if (!player.grounded) {
-    player.vy -= 18 * dt;
+  if (player.flying && player.creative) {
+    const upFly = input.keys.has('Space') ? 1 : 0;
+    const downFly = input.keys.has('KeyX') ? 1 : 0;
+    player.vy = (upFly - downFly) * 8.5;
     player.y += player.vy * dt;
-    if (player.y <= ground && player.vy <= 0) {
-      player.y = ground;
-      player.vy = 0;
-      player.grounded = true;
-    }
+    player.grounded = false;
+    input.jumpQueued = false;
   } else {
-    const rise = ground - player.y;
-    if (rise > 0.02 && rise < 0.7) player.y += Math.min(rise, 6 * dt);
-    else player.y = ground;
+    if (input.jumpQueued && player.grounded) {
+      player.y = Math.max(player.y, ground);
+      player.vy = 5.4;
+      player.grounded = false;
+      jumped = true;
+    }
+    input.jumpQueued = false;
+    if (!player.grounded) {
+      player.vy -= 18 * dt;
+      player.y += player.vy * dt;
+      if (player.y <= ground && player.vy <= 0) {
+        player.y = ground;
+        player.vy = 0;
+        player.grounded = true;
+      }
+    } else {
+      const rise = ground - player.y;
+      if (rise > 0.02 && rise < 0.7) player.y += Math.min(rise, 6 * dt);
+      else player.y = ground;
+    }
   }
   const landed = !wasGrounded && player.grounded;
 
@@ -869,9 +1080,15 @@ function updatePlayer(dt: number): void {
   }
 
   if (input.interactQueued) {
-    nearestUse()?.use();
+    const used = nearestUse();
+    if (used) used.use();
+    else if (player.creative) {
+      player.flying = !player.flying;
+      showToast(player.flying ? 'Flying' : 'Walking');
+    }
     input.interactQueued = false;
   }
+  updateVoxels(dt);
   const campDist = Math.hypot(player.x - CAMP.x, player.z - CAMP.z);
   audio.setCamp(1 - smoothstep(CAMP.radius * 0.35, CAMP.radius, campDist));
   refreshSelection();
@@ -1189,6 +1406,9 @@ function beginPlay(): void {
   input.keys.clear();
   if (!started) {
     started = true;
+    voxels.follow(player.x, player.z);
+    world.voxelFocus.set(player.x, 0, player.z);
+    player.y = voxels.groundHeight(player.x, player.z);
     spawnVisual();
     explicitRoom = explicit;
     roomFull = false;
@@ -1359,7 +1579,7 @@ const debug = {
   teleport: (x: number, z: number, yaw = 0) => {
     player.x = x;
     player.z = z;
-    player.y = terrainHeight(x, z);
+    player.y = voxels.groundHeight(x, z);
     player.grounded = true;
     player.vy = 0;
     camYaw = yaw;
@@ -1371,6 +1591,15 @@ const debug = {
   },
   get characterId() { return selected; },
   clips: (id: CharId) => rigs?.[id].clips.map((c) => c.name) ?? [],
+  voxel: () => voxelHit,
+  digOnce: () => {
+    const hit = aimHit();
+    if (!hit) return null;
+    breakBlock(hit);
+    return { x: hit.x, y: hit.y, z: hit.z, id: voxels.getBlock(hit.x, hit.y, hit.z) };
+  },
+  blockAt: (x: number, y: number, z: number) => voxels.getBlock(x, y, z),
+  groundAt: (x: number, z: number) => voxels.groundHeight(x, z),
 };
 (window as unknown as { __DRYREACH__: typeof debug }).__DRYREACH__ = debug;
 
@@ -1382,11 +1611,16 @@ input.onLockChange = (locked) => {
 };
 
 input.onSelect = (x, y) => {
-  if (menuOpen) return;
+  if (menuOpen || inventoryOpen()) return;
+  if (aimHit()) return;
   showSelection(rayPick(x, y));
 };
 input.onAct = (x, y) => {
-  if (menuOpen || !visual) return;
+  if (menuOpen || !visual || inventoryOpen()) return;
+  if (aimHit()) {
+    placeBlock();
+    return;
+  }
   const hit = rayPick(x, y);
   if (hit && useClicked(hit)) return;
   swing();
@@ -1486,7 +1720,37 @@ window.addEventListener('keydown', (e) => {
     audio.toggleMute();
     syncMute();
   }
+  if (!started || menuOpen) return;
+  if (/^Digit[1-9]$/.test(e.code) || /^Numpad[1-9]$/.test(e.code)) {
+    const n = Number.parseInt(e.code.replace(/\D/g, ''), 10);
+    pack.selected = n - 1;
+    pack.save();
+    renderPack();
+  }
+  if (e.code === 'KeyI' && !e.repeat) toggleInventory();
+  if (e.code === 'KeyG' && !e.repeat) {
+    player.creative = !player.creative;
+    player.flying = player.creative;
+    showToast(player.creative ? 'Creative. Double-tap Space or F to fly.' : 'Survival.');
+    renderPack();
+  }
+  if (e.code === 'Space' && !e.repeat && player.creative) {
+    const now = performance.now();
+    if (now - lastSpaceTap < 280) player.flying = !player.flying;
+    lastSpaceTap = now;
+  }
 });
+document.getElementById('craft-btn')?.addEventListener('click', () => {
+  if (pack.craftOnce(player.creative)) showToast('Crafted.');
+  renderPack();
+});
+document.getElementById('btn-dig')?.addEventListener('touchstart', (e) => {
+  touchDig = true;
+  e.preventDefault();
+}, { passive: false });
+document.getElementById('btn-dig')?.addEventListener('touchend', () => { touchDig = false; });
+document.getElementById('btn-place')?.addEventListener('click', () => placeBlock());
+document.getElementById('btn-inv')?.addEventListener('click', () => toggleInventory());
 canvas.addEventListener('touchmove', (e) => {
   if (!document.body.classList.contains('menu-open')) e.preventDefault();
 }, { passive: false });

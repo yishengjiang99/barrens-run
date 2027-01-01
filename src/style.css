@@ -67,8 +67,62 @@ body.menu-open #vignette { opacity: 0.35; }
   opacity: 0;
   transition: opacity 0.15s ease;
 }
-body.locked #crosshair { opacity: 1; }
+body.locked #crosshair, body:not(.menu-open) #crosshair { opacity: 1; }
 body.locked { cursor: none; }
+
+#hotbar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  z-index: 5;
+  pointer-events: auto;
+}
+.hotbar-slot {
+  width: 52px;
+  height: 52px;
+  border: 1px solid rgba(243, 234, 215, 0.4);
+  border-radius: 8px;
+  background: rgba(42, 28, 16, 0.72);
+  color: var(--bone);
+  position: relative;
+  font-size: 11px;
+}
+.hotbar-slot.selected { border-color: #f6efe2; box-shadow: 0 0 0 2px rgba(224, 177, 90, 0.55); }
+.slot-index { position: absolute; top: 3px; left: 5px; opacity: 0.75; }
+.slot-count { position: absolute; right: 5px; bottom: 3px; font-weight: 700; }
+#mode-label {
+  position: fixed;
+  left: 12px;
+  top: 48px;
+  z-index: 4;
+  font-size: 13px;
+  color: var(--bone);
+}
+#inventory {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(520px, 94vw);
+  background: rgba(32, 20, 12, 0.92);
+  border: 1px solid rgba(243, 234, 215, 0.28);
+  border-radius: 12px;
+  padding: 14px;
+  z-index: 8;
+}
+#inventory[hidden] { display: none; }
+#inv-grid, #craft-grid { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.inv-cell, .craft-slot {
+  min-width: 72px;
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid rgba(243, 234, 215, 0.3);
+  background: rgba(62, 42, 24, 0.9);
+  color: var(--bone);
+}
 
 #menu {
   position: fixed;
@@ -458,6 +512,9 @@ h1 {
 #btn-jump { width: 64px; height: 64px; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); font-size: 15px; }
 #btn-attack { width: 52px; height: 52px; right: calc(22px + env(safe-area-inset-right, 0px)); bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 #btn-use { width: 52px; height: 52px; right: calc(92px + env(safe-area-inset-right, 0px)); bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+#btn-dig { width: 52px; height: 52px; right: calc(22px + env(safe-area-inset-right, 0px)); bottom: calc(156px + env(safe-area-inset-bottom, 0px)); }
+#btn-place { width: 52px; height: 52px; right: calc(92px + env(safe-area-inset-right, 0px)); bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+#btn-inv { width: 48px; height: 48px; left: calc(16px + env(safe-area-inset-left, 0px)); top: calc(78px + env(safe-area-inset-top, 0px)); }
 #btn-menu { width: 48px; height: 48px; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }
 #btn-run { width: 48px; height: 48px; right: calc(70px + env(safe-area-inset-right, 0px)); bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }
 #btn-mic { width: 48px; height: 48px; right: calc(124px + env(safe-area-inset-right, 0px)); bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }

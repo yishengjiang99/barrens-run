@@ -17,6 +17,18 @@ async function waitReady(page) {
   await page.waitForFunction(() => window.__DRYREACH__ && window.__DRYREACH__.ready, null, { timeout: 30000 });
 }
 
+async function waitPlay(page) {
+  // Poll from Node. waitForFunction rides requestAnimationFrame, which can stall
+  // while several software-GL pages are drawing.
+  const start = Date.now();
+  while (Date.now() - start < 30000) {
+    const mode = await page.evaluate(() => window.__DRYREACH__ && window.__DRYREACH__.mode);
+    if (mode === 'play') return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error('page did not enter play');
+}
+
 const server = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
   cwd: new URL('..', import.meta.url).pathname,
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -536,9 +548,8 @@ try {
     await page.keyboard.down('KeyW');
     await page.waitForFunction(() => {
       const s = window.__DRYREACH__.animState();
-      const dur = s.duration || 1;
-      const frac = (s.time % dur) / dur;
-      return s.clip === 'run' && s.weight >= 0.95 && frac > 0.2 && frac < 0.32;
+      // Short-legged cycles can step over a narrow phase window when frames hitch.
+      return s.clip === 'run' && s.weight >= 0.95;
     }, null, { timeout: 4000 });
     await page.screenshot({ path: `${ART}/dryreach-run-${id}.png` });
     console.log('saved run screenshot', id);
@@ -586,10 +597,10 @@ try {
   await b.evaluate(() => window.__DRYREACH__.selectCharacter('plainswalker'));
   await a.fill('#walker-name', 'Walker 1');
   await b.fill('#walker-name', 'Walker 2');
-  await a.click('#enter');
-  await b.click('#enter');
-  await a.waitForFunction(() => window.__DRYREACH__.mode === 'play');
-  await b.waitForFunction(() => window.__DRYREACH__.mode === 'play');
+  await a.click('#enter', { noWaitAfter: true });
+  await b.click('#enter', { noWaitAfter: true });
+  await waitPlay(a);
+  await waitPlay(b);
 
   let sawEachOther = false;
   for (let i = 0; i < 40; i++) {
@@ -708,10 +719,10 @@ try {
   await p2.evaluate(() => window.__DRYREACH__.selectCharacter('bristle'));
   await p1.fill('#walker-name', 'Walker 1');
   await p2.fill('#walker-name', 'Walker 2');
-  await p1.click('#enter');
-  await p2.click('#enter');
-  await p1.waitForFunction(() => window.__DRYREACH__.mode === 'play');
-  await p2.waitForFunction(() => window.__DRYREACH__.mode === 'play');
+  await p1.click('#enter', { noWaitAfter: true });
+  await p2.click('#enter', { noWaitAfter: true });
+  await waitPlay(p1);
+  await waitPlay(p2);
   let shared = false;
   for (let i = 0; i < 40; i++) {
     const room1 = await p1.evaluate(() => window.__DRYREACH__.room);

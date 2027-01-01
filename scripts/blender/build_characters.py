@@ -9,8 +9,7 @@ texture) parented to an armature. Five actions are exported:
 
   idle, walk, run, attack, hit
 
-walk and run are in-place. The cycles shipped in the glBs are rekeyed by
-scripts/blender/rebuild_gaits.py on these armatures (contact, down, passing, up).
+walk and run are in-place. rebuild_cast.py authors the meshes, rigs, and clips.
 """
 
 from __future__ import annotations
@@ -460,11 +459,50 @@ class RigAnim:
         return eulers, locs
 
 
+def iter_fcurves(action):
+    """Blender 4 kept curves on the action. Blender 5 stores them on channel bags."""
+    if hasattr(action, "fcurves"):
+        return list(action.fcurves)
+    curves = []
+    for layer in action.layers:
+        for strip in layer.strips:
+            for bag in getattr(strip, "channelbags", []):
+                curves.extend(list(bag.fcurves))
+    return curves
+
+
+def _channelbag(action, create=False):
+    if hasattr(action, "fcurves"):
+        return action.fcurves
+    if not action.slots:
+        if not create:
+            return None
+        action.slots.new(id_type="OBJECT", name="OBSlot")
+    slot = action.slots[0]
+    if not action.layers:
+        if not create:
+            return None
+        layer = action.layers.new("Layer")
+        layer.strips.new(type="KEYFRAME")
+    strip = action.layers[0].strips[0]
+    bag = strip.channelbag(slot, ensure=create)
+    return None if bag is None else bag.fcurves
+
+
 def ensure_fcurve(action, path, index):
-    fc = action.fcurves.find(path, index=index)
+    curves = _channelbag(action, create=True)
+    fc = curves.find(path, index=index)
     if fc is None:
-        fc = action.fcurves.new(path, index=index)
+        fc = curves.new(path, index=index)
     return fc
+
+
+def bind_action(arm, action):
+    ad = arm.animation_data_create()
+    ad.action = action
+    if action is not None and getattr(action, "slots", None) and hasattr(ad, "action_slot"):
+        ad.action_slot = action.slots[0]
+    return ad
 
 
 def key_pose(action, frame, eulers, locs):
@@ -484,7 +522,8 @@ def key_pose(action, frame, eulers, locs):
 
 def make_action(name, nframes, pose_fn, rig):
     action = bpy.data.actions.new(name)
-    action.id_root = "OBJECT"
+    if hasattr(action, "id_root"):
+        action.id_root = "OBJECT"
     for i in range(nframes + 1):
         phase = i / float(nframes)
         eulers, locs = rig.pose_from(pose_fn(phase))
@@ -502,6 +541,8 @@ def push_nla(arm, actions):
         track.name = action.name
         strip = track.strips.new(action.name, int(action.frame_range[0]), action)
         strip.name = action.name
+        if getattr(action, "slots", None) and hasattr(strip, "action_slot"):
+            strip.action_slot = action.slots[0]
         strip.extrapolation = "HOLD"
         track.mute = False
 
@@ -516,7 +557,7 @@ def assert_inplace(arm, action, bob_bone, foot_bones):
     ad = arm.animation_data
     for track in ad.nla_tracks:
         track.mute = True
-    ad.action = action
+    bind_action(arm, action)
     scene = bpy.context.scene
     start = int(action.frame_range[0])
     end = int(action.frame_range[1])
@@ -952,12 +993,13 @@ def humanoid_poses(extra_fn=None, walk_style=None, run_style=None):
             swing = 1.6 * (1.0 - u)
         spec = {
             "upper_arm.R": {"forward": swing},
-            "lower_arm.R": {"forward": max(0.0, swing) * 0.65},
-            "hand.R": {"forward": max(0.0, swing) * 0.45},
-            "upper_arm.L": {"forward": -0.25 * max(0.0, swing)},
-            "chest": {"forward": swing * 0.28},
-            "spine": {"forward": swing * 0.18},
-            "head": {"forward": swing * 0.08},
+            "lower_arm.R": {"forward": max(0.0, swing) * 0.72},
+            "hand.R": {"forward": max(0.0, swing) * 0.5},
+            "upper_arm.L": {"forward": -0.32 * max(0.0, swing)},
+            "chest": {"forward": swing * 0.32, "side": swing * 0.12},
+            "spine": {"forward": swing * 0.2},
+            "hips": {"side": -swing * 0.08},
+            "head": {"forward": swing * 0.1},
         }
         if extra_fn:
             extra_fn("attack", phase, spec, swing)
@@ -970,11 +1012,14 @@ def humanoid_poses(extra_fn=None, walk_style=None, run_style=None):
             k = max(0.0, 1.0 - (phase - 0.28) / 0.72)
         spec = {
             "spine": {"down": 0.55 * k},
-            "chest": {"down": 0.35 * k},
-            "head": {"down": 0.65 * k},
+            "chest": {"down": 0.4 * k},
+            "head": {"down": 0.7 * k},
             "upper_arm.L": {"up": 0.7 * k},
-            "upper_arm.R": {"up": 0.7 * k},
-            "hips": {"loc": -0.02 * k},
+            "upper_arm.R": {"up": 0.55 * k},
+            "hips": {"loc": -0.04 * k},
+            "thigh.L": {"forward": 0.18 * k},
+            "thigh.R": {"forward": -0.12 * k},
+            "shin.L": {"up": 0.22 * k},
         }
         if extra_fn:
             extra_fn("hit", phase, spec, k)
@@ -1277,79 +1322,25 @@ def build_strider():
             dict(name=f"rider_shin.{side}", head=(sx * 0.14, -0.18, 1.32), tail=(sx * 0.14, -0.12, 1.12), parent=f"rider_thigh.{side}"),
         ]
     arm = build_armature(bones)
-    mat = make_material("strider", {
-        "skin": (0.48, 0.32, 0.22),
-        "leather": (0.40, 0.22, 0.12),
-        "bone": (0.86, 0.78, 0.60),
-        "cloth": (0.60, 0.18, 0.10),
+    palette = {
+        "skin": (0.62, 0.40, 0.26),
+        "leather": (0.42, 0.24, 0.12),
+        "bone": (0.86, 0.78, 0.58),
+        "cloth": (0.62, 0.20, 0.10),
         "wood": (0.42, 0.26, 0.14),
         "dark": (0.12, 0.10, 0.08),
         "hide": (0.58, 0.36, 0.18),
-        "horn": (0.70, 0.58, 0.36),
+        "horn": (0.74, 0.60, 0.34),
         "quill": (0.30, 0.28, 0.16),
-        "scale": (0.34, 0.47, 0.20),
-        "belly": (0.78, 0.64, 0.38),
+        "scale": (0.32, 0.48, 0.22),
+        "belly": (0.80, 0.66, 0.38),
         "metal": (0.62, 0.54, 0.36),
-    })
+        "eye": (0.12, 0.08, 0.05),
+        "catch": (0.96, 0.94, 0.88),
+    }
+    mat = organic.make_paint_material("strider")
     parts = []
-    parts.append(add_sphere("body", (0, -0.12, 1.18), 0.46, "pelvis", "scale", mat, scale=(0.72, 1.45, 0.78), u=10, v=7))
-    parts.append(add_sphere("belly", (0, -0.12, 1.02), 0.28, "pelvis", "belly", mat, scale=(0.7, 1.2, 0.55), u=8, v=5))
-    tube_bone(arm, "chest", 0.22, 0.16, "scale", mat, parts, segs=7)
-    tube_bone(arm, "neck", 0.11, 0.08, "scale", mat, parts, segs=6)
-    tube_bone(arm, "head", 0.11, 0.09, "scale", mat, parts, segs=6)
-    parts.append(add_sphere("crest_base", (0, -1.05, 1.84), 0.08, "head", "bone", mat, u=6, v=4))
-    parts.append(add_cone("crest", (0, -1.02, 1.86), (0, -0.2, 1.0), 0.05, 0.28, "head", "bone", mat, segs=4))
-    head, tail = bone_pair(arm, "beak")
-    parts.append(add_cone("beak_mesh", head, tail - head, 0.07, (tail - head).length, "beak", "horn", mat, segs=5))
-    # Eyes on the sides of the head.
-    for sx in (-1, 1):
-        parts.append(add_sphere(f"meye_{sx}", (sx * 0.09, -1.08, 1.78), 0.035, "head", "dark", mat, u=6, v=4))
-    tube_bone(arm, "tail", 0.09, 0.06, "scale", mat, parts, segs=6)
-    tube_bone(arm, "tail2", 0.055, 0.025, "scale", mat, parts, segs=5)
-    for side in ("L", "R"):
-        tube_bone(arm, f"thigh.{side}", 0.09, 0.07, "scale", mat, parts)
-        tube_bone(arm, f"shin.{side}", 0.055, 0.04, "scale", mat, parts)
-        a, b = bone_pair(arm, f"foot.{side}")
-        parts.append(add_box(
-            f"foot_{side}",
-            ((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - 0.02, 0.04),
-            (0.08, 0.30, 0.05),
-            f"foot.{side}",
-            "horn",
-            mat,
-        ))
-        # Two claws.
-        parts.append(add_cone(
-            f"claw_{side}",
-            (a.x, b.y, 0.04),
-            (0, -1, 0),
-            0.02,
-            0.1,
-            f"foot.{side}",
-            "bone",
-            mat,
-            segs=4,
-        ))
-        wa, wb = bone_pair(arm, f"wing.{side}")
-        parts.append(add_box(
-            f"wing_{side}",
-            ((wa.x + wb.x) * 0.5, (wa.y + wb.y) * 0.5, (wa.z + wb.z) * 0.5),
-            (abs(wb.x - wa.x) + 0.08, 0.08, 0.28),
-            f"wing.{side}",
-            "scale",
-            mat,
-        ))
-    # Rider, seated. The mount pelvis is the parent, so the rider rides.
-    parts.append(add_box("saddle", (0, 0.08, 1.40), (0.28, 0.32, 0.08), "pelvis", "leather", mat))
-    tube_bone(arm, "rider_hips", 0.07, 0.07, "cloth", mat, parts, segs=5)
-    tube_bone(arm, "rider_spine", 0.07, 0.06, "cloth", mat, parts, segs=5)
-    parts.append(add_sphere("rider_head", (0, 0.05, 1.92), 0.105, "rider_head", "skin", mat, u=7, v=5))
-    parts.append(add_sphere("rider_eye_l", (0.035, -0.02, 1.94), 0.016, "rider_head", "dark", mat, u=5, v=4))
-    parts.append(add_sphere("rider_eye_r", (-0.035, -0.02, 1.94), 0.016, "rider_head", "dark", mat, u=5, v=4))
-    for side in ("L", "R"):
-        tube_bone(arm, f"rider_arm.{side}", 0.035, 0.028, "skin", mat, parts, segs=5)
-        tube_bone(arm, f"rider_thigh.{side}", 0.045, 0.04, "cloth", mat, parts, segs=5)
-        tube_bone(arm, f"rider_shin.{side}", 0.035, 0.03, "skin", mat, parts, segs=5)
+    organic.add_strider(arm, mat, parts)
     rig = RigAnim(arm)
     for bone, probe, which in (
         ("pelvis", "chest", "head"),
@@ -1448,22 +1439,24 @@ def build_strider():
         ))
 
     def attack(phase):
-        if phase < 0.2:
-            pck = phase / 0.2
-        elif phase < 0.5:
-            pck = 1.0
+        if phase < 0.22:
+            pck = -0.35 * (phase / 0.22)
+        elif phase < 0.48:
+            pck = -0.35 + 1.35 * ((phase - 0.22) / 0.26)
         else:
-            pck = max(0.0, 1.0 - (phase - 0.5) / 0.5)
+            pck = max(0.0, 1.0 - (phase - 0.48) / 0.52)
         return {
             "neck": {"down": 0.95 * pck},
             "head": {"down": 0.75 * pck},
-            "beak": {"down": 0.35 * pck},
-            "thigh.R": {"up": 0.55 * pck},
-            "shin.R": {"up": 0.35 * pck},
-            "rider_spine": {"forward": 0.3 * pck},
-            "tail": {"up": 0.25 * pck},
-            "wing.L": {"up": 0.4 * pck},
-            "wing.R": {"up": 0.4 * pck},
+            "beak": {"down": 0.4 * max(0.0, pck)},
+            "thigh.R": {"up": 0.55 * max(0.0, pck)},
+            "shin.R": {"up": 0.35 * max(0.0, pck)},
+            "rider_spine": {"forward": 0.34 * pck},
+            "rider_head": {"forward": 0.16 * pck},
+            "tail": {"up": 0.28 * pck},
+            "tail2": {"up": 0.18 * pck},
+            "wing.L": {"up": 0.45 * max(0.0, pck)},
+            "wing.R": {"up": 0.45 * max(0.0, pck)},
         }
 
     def hit(phase):
@@ -1473,11 +1466,15 @@ def build_strider():
             k = max(0.0, 1.0 - (phase - 0.3) / 0.7)
         return {
             "neck": {"down": 0.4 * k},
-            "head": {"up": 0.45 * k},
-            "chest": {"down": 0.25 * k},
-            "pelvis": {"loc": -0.03 * k},
-            "tail": {"up": 0.5 * k},
-            "rider_spine": {"down": 0.35 * k},
+            "head": {"up": 0.5 * k},
+            "chest": {"down": 0.28 * k},
+            "pelvis": {"loc": -0.04 * k},
+            "tail": {"up": 0.55 * k},
+            "tail2": {"up": 0.3 * k},
+            "wing.L": {"up": 0.25 * k},
+            "wing.R": {"up": 0.25 * k},
+            "rider_spine": {"down": 0.4 * k},
+            "rider_head": {"down": 0.25 * k},
         }
 
     poses = {"idle": idle, "walk": walk, "run": run, "attack": attack, "hit": hit}
@@ -1490,24 +1487,15 @@ def build_strider():
         ["foot.L", "foot.R"],
         poses,
         {"idle": 48, "walk": 32, "run": 16, "attack": 18, "hit": 12},
+        surface={"palette": palette, "style": "strider", "name": "strider"},
     )
 
 
 def main():
-    os.makedirs(MODEL_DIR, exist_ok=True)
-    os.makedirs(BLEND_DIR, exist_ok=True)
-    builders = (
-        ("outrunner", build_outrunner),
-        ("plainswalker", build_plainswalker),
-        ("bristle", build_bristle),
-        ("strider", build_strider),
-    )
-    wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    for name, fn in builders:
-        if wanted and name not in wanted:
-            continue
-        fn()
-    log("characters exported")
+    # The cast is rebuilt from scratch by rebuild_cast.py. Keep this entry point
+    # so the documented command still writes the current blends and glbs.
+    import rebuild_cast
+    rebuild_cast.main()
 
 
 if __name__ == "__main__":

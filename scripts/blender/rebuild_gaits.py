@@ -107,8 +107,10 @@ def unwrap_euler(prev, cur):
 
 
 def clear_action(action):
-    for fc in list(action.fcurves):
-        action.fcurves.remove(fc)
+    curves = bc._channelbag(action, create=False)
+    if curves is not None:
+        for fc in list(curves):
+            curves.remove(fc)
 
 
 def bone_len(arm, name):
@@ -400,7 +402,7 @@ def bake_character(name):
     if arm.animation_data:
         walk = bpy.data.actions.get("walk")
         if walk:
-            arm.animation_data.action = walk
+            bc.bind_action(arm, walk)
     bpy.context.scene.frame_set(1)
     blend_path = os.path.join(bc.BLEND_DIR, f"{name}.blend")
     glb_path = os.path.join(MODEL_DIR, f"{name}.glb")
@@ -451,7 +453,7 @@ def bake_clip(arm, rig, meas, profile, clip, style, speed, travel):
     clear_action(action)
     if arm.animation_data is None:
         arm.animation_data_create()
-    arm.animation_data.action = action
+    bc.bind_action(arm, action)
     frames = style["frames"]
     prev = {pb.name: (0.0, 0.0, 0.0) for pb in arm.pose.bones}
     samples = []
@@ -471,7 +473,7 @@ def bake_clip(arm, rig, meas, profile, clip, style, speed, travel):
         foot_l = arm.pose.bones["foot.L"].head.copy()
         foot_r = arm.pose.bones["foot.R"].head.copy()
         samples.append((foot_l, foot_r))
-    for fc in action.fcurves:
+    for fc in bc.iter_fcurves(action):
         for kp in fc.keyframe_points:
             kp.interpolation = "LINEAR"
         fc.update()
@@ -729,12 +731,12 @@ def sway_idle_hem(arm):
     hem = arm.pose.bones.get("cloak2")
     if action is None or hem is None:
         return
-    for fc in list(action.fcurves):
-        if "cloak2" in fc.data_path:
-            action.fcurves.remove(fc)
-    if arm.animation_data is None:
-        arm.animation_data_create()
-    arm.animation_data.action = action
+    curves = bc._channelbag(action, create=False)
+    if curves is not None:
+        for fc in list(curves):
+            if "cloak2" in fc.data_path:
+                curves.remove(fc)
+    bc.bind_action(arm, action)
     start = int(action.frame_range[0])
     end = int(action.frame_range[1])
     span = max(1, end - start)
@@ -752,7 +754,7 @@ def sway_idle_hem(arm):
         hem.location = (0.0, 0.0, 0.0)
         hem.keyframe_insert("rotation_euler", frame=frame)
         hem.keyframe_insert("location", frame=frame)
-    for fc in action.fcurves:
+    for fc in bc.iter_fcurves(action):
         if "cloak2" not in fc.data_path:
             continue
         for kp in fc.keyframe_points:
@@ -812,7 +814,7 @@ def report_cloak_clearance(arm, mesh):
         action = bpy.data.actions.get(clip)
         if action is None:
             continue
-        arm.animation_data.action = action
+        bc.bind_action(arm, action)
         start, end = int(action.frame_range[0]), int(action.frame_range[1])
         worst_leg = 1e9
         worst_arm = 1e9
@@ -891,7 +893,7 @@ def render_sheets(name):
     os.makedirs(out_root, exist_ok=True)
     for clip, speed in (("walk", WALK_SPEED), ("run", RUN_SPEED)):
         action = bpy.data.actions[clip]
-        arm.animation_data.action = action
+        bc.bind_action(arm, action)
         start = int(action.frame_range[0])
         end = int(action.frame_range[1])
         # Last frame duplicates the first. Render the unique frames.

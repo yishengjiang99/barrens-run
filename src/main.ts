@@ -17,6 +17,7 @@ import { CAMP, HOLE, MESAS, lobbySlot, lobbySpawn, resolveCollision, smoothstep,
 import { BLOCK, BLOCK_INFO, HOTBAR_DEFAULTS } from './blocks';
 import { Pack } from './pack';
 import { VOXEL_RADIUS, VoxelWorld, type VoxelHit } from './voxels';
+import { bindLandscapeShell, currentViewport, lockLandscape } from './landscape';
 import { OASIS_BRIDGE, OVERLOOK_PLATEAU, ZONES, dominantZone, zoneWeights } from './zones';
 import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
 
@@ -107,6 +108,7 @@ scene.add(voxels.mesh);
 scene.add(voxels.highlight);
 world.voxelRadius.value = VOXEL_RADIUS;
 const input = new Input(canvas);
+bindLandscapeShell();
 const audio = new SavannaAudio();
 const net = new RoomClient();
 const voice = new ProximityVoice(audio, () => net.linkIds());
@@ -1287,8 +1289,7 @@ function updateNames(): void {
     namesEl.appendChild(el);
     nodes.push(el);
   }
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const { width: w, height: h } = currentViewport();
   nodes.forEach((el, i) => {
     const row = rows[i];
     if (!row) {
@@ -1309,8 +1310,7 @@ function updateNames(): void {
 }
 
 function resize(): void {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const { width: w, height: h } = currentViewport();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
@@ -1319,8 +1319,7 @@ function resize(): void {
 
 function renderPreviews(dt: number): void {
   const now = performance.now();
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const { width: w, height: h } = currentViewport();
   // setViewport/setScissor take CSS pixels. The renderer multiplies by the pixel ratio itself.
   renderer.autoClear = false;
   renderer.setScissorTest(false);
@@ -1363,7 +1362,8 @@ function renderPreviews(dt: number): void {
 function renderGame(): void {
   renderer.autoClear = true;
   renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+  const playSize = currentViewport();
+  renderer.setViewport(0, 0, playSize.width, playSize.height);
   renderer.setClearColor(0xd4a15c, 1);
   renderer.render(scene, camera);
   drawCalls = renderer.info.render.calls;
@@ -1428,6 +1428,7 @@ function beginPlay(): void {
   updateRoomLabel();
   audio.unlock();
   document.body.classList.remove('menu-open');
+  void lockLandscape();
   if (input.lockEnabled) input.requestLock();
 }
 
@@ -1749,6 +1750,13 @@ document.getElementById('btn-dig')?.addEventListener('touchstart', (e) => {
   e.preventDefault();
 }, { passive: false });
 document.getElementById('btn-dig')?.addEventListener('touchend', () => { touchDig = false; });
+document.getElementById('btn-dig')?.addEventListener('touchcancel', () => { touchDig = false; });
+document.getElementById('btn-dig')?.addEventListener('mousedown', () => { touchDig = true; });
+document.getElementById('btn-dig')?.addEventListener('mouseup', () => { touchDig = false; });
+document.getElementById('btn-place')?.addEventListener('touchstart', (e) => {
+  placeBlock();
+  e.preventDefault();
+}, { passive: false });
 document.getElementById('btn-place')?.addEventListener('click', () => placeBlock());
 document.getElementById('btn-inv')?.addEventListener('click', () => toggleInventory());
 canvas.addEventListener('touchmove', (e) => {
@@ -1770,7 +1778,7 @@ document.body.classList.toggle('touch', input.coarse);
 document.body.classList.add('menu-open');
 if (input.coarse) {
   const hint = document.querySelector('.hint');
-  if (hint) hint.textContent = 'Left thumb moves · push the rim to sprint · right thumb looks · pinch zooms · tap a target';
+  if (hint) hint.textContent = 'Hold the phone sideways · left thumb moves · right thumb looks · Dig / Place / Pack · pinch zooms';
 }
 window.addEventListener('beforeunload', () => net.stop());
 

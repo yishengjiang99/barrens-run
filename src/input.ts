@@ -327,7 +327,7 @@ export class Input {
 
   private onUi(target: EventTarget | null): boolean {
     const el = target as HTMLElement | null;
-    return !!el?.closest?.('#touch-buttons, button, input, a, #audio-controls, #menu, #mic-note');
+    return !!el?.closest?.('#touch-buttons, button, input, a, #audio-controls, #menu, #mic-note, #hotbar, #inventory, #rotate-prompt');
   }
 
   private inMoveZone(x: number, y: number): boolean {

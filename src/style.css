@@ -12,8 +12,9 @@
 
 html, body {
   margin: 0;
-  height: 100%;
-  height: 100dvh;
+  width: var(--app-width, 100%);
+  height: var(--app-height, 100%);
+  height: var(--app-height, 100dvh);
   overflow: hidden;
   overscroll-behavior: none;
   -webkit-user-select: none;
@@ -30,8 +31,8 @@ html, body {
 #view {
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100%;
+  width: var(--app-width, 100%);
+  height: var(--app-height, 100%);
   display: block;
   z-index: 1;
   touch-action: none;
@@ -588,4 +589,67 @@ body.touch #map {
   .preview { height: 92px; }
   .card p { font-size: 13px; }
   .panel { padding: 12px 12px 10px; }
+}
+
+#rotate-prompt {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: none;
+  place-items: center;
+  text-align: center;
+  padding:
+    calc(24px + env(safe-area-inset-top, 0px))
+    calc(24px + env(safe-area-inset-right, 0px))
+    calc(24px + env(safe-area-inset-bottom, 0px))
+    calc(24px + env(safe-area-inset-left, 0px));
+  background: rgba(42, 28, 16, 0.94);
+  color: var(--bone);
+}
+#rotate-prompt[hidden] { display: none; }
+body.phone-portrait #rotate-prompt:not([hidden]) { display: grid; }
+#rotate-prompt p {
+  margin: 0 0 8px;
+  font-size: 32px;
+  letter-spacing: 0.08em;
+}
+#rotate-prompt span { color: #eadcc4; font-size: 16px; }
+
+@media (orientation: landscape) and (max-height: 500px) {
+  #hotbar {
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    gap: 4px;
+    max-width: calc(100vw - 280px);
+  }
+  .hotbar-slot { width: 40px; height: 40px; font-size: 10px; }
+  #room-label { font-size: 14px; padding: 6px 10px; top: calc(8px + env(safe-area-inset-top, 0px)); }
+  #mode-label { top: calc(40px + env(safe-area-inset-top, 0px)); left: calc(12px + env(safe-area-inset-left, 0px)); }
+  #map { width: 72px; height: 72px; }
+  #stick { width: 108px; height: 108px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  #knob { width: 46px; height: 46px; }
+  #btn-jump { width: 56px; height: 56px; right: calc(12px + env(safe-area-inset-right, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  #btn-attack, #btn-use, #btn-dig, #btn-place { width: 48px; height: 48px; }
+  #btn-use { right: calc(76px + env(safe-area-inset-right, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+  #btn-attack { right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+  #btn-place { right: calc(76px + env(safe-area-inset-right, 0px)); bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
+  #btn-dig { right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(128px + env(safe-area-inset-bottom, 0px)); }
+  #btn-menu, #btn-run, #btn-mic, #btn-mute, #btn-inv {
+    width: 44px;
+    height: 44px;
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+  }
+  #btn-menu { right: calc(12px + env(safe-area-inset-right, 0px)); }
+  #btn-run { right: calc(62px + env(safe-area-inset-right, 0px)); }
+  #btn-mic { right: calc(112px + env(safe-area-inset-right, 0px)); }
+  #btn-mute { right: calc(162px + env(safe-area-inset-right, 0px)); }
+  #btn-inv { left: auto; right: calc(212px + env(safe-area-inset-right, 0px)); top: calc(8px + env(safe-area-inset-top, 0px)); }
+  body.touch #map {
+    top: calc(58px + env(safe-area-inset-top, 0px));
+    left: calc(8px + env(safe-area-inset-left, 0px));
+  }
+  body.touch #mode-label { top: calc(36px + env(safe-area-inset-top, 0px)); }
+  #prompt { bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
+  #toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  #inventory { width: min(520px, 92vw); max-height: calc(var(--app-height, 100dvh) - 24px); overflow: auto; }
 }

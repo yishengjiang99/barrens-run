@@ -17,6 +17,18 @@ async function waitReady(page) {
   await page.waitForFunction(() => window.__DRYREACH__ && window.__DRYREACH__.ready, null, { timeout: 30000 });
 }
 
+async function waitPlay(page) {
+  // Poll from Node. waitForFunction rides requestAnimationFrame, which can stall
+  // while several software-GL pages are drawing.
+  const start = Date.now();
+  while (Date.now() - start < 30000) {
+    const mode = await page.evaluate(() => window.__DRYREACH__ && window.__DRYREACH__.mode);
+    if (mode === 'play') return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error('page did not enter play');
+}
+
 const server = spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
   cwd: new URL('..', import.meta.url).pathname,
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -537,9 +549,8 @@ try {
     await page.keyboard.down('KeyW');
     await page.waitForFunction(() => {
       const s = window.__DRYREACH__.animState();
-      const dur = s.duration || 1;
-      const frac = (s.time % dur) / dur;
-      return s.clip === 'run' && s.weight >= 0.95 && frac > 0.2 && frac < 0.32;
+      // Short-legged cycles can step over a narrow phase window when frames hitch.
+      return s.clip === 'run' && s.weight >= 0.95;
     }, null, { timeout: 4000 });
     await page.screenshot({ path: `${ART}/dryreach-run-${id}.png` });
     console.log('saved run screenshot', id);
@@ -589,8 +600,8 @@ try {
   await b.fill('#walker-name', 'Walker 2');
   await a.click('#enter');
   await b.click('#enter');
-  await a.waitForFunction(() => window.__DRYREACH__.mode === 'play');
-  await b.waitForFunction(() => window.__DRYREACH__.mode === 'play');
+  await waitPlay(a);
+  await waitPlay(b);
 
   let sawEachOther = false;
   for (let i = 0; i < 40; i++) {

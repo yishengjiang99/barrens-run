@@ -26,11 +26,21 @@ const POSE_BONES = [
   'rider_thighL', 'rider_thighR', 'wingL', 'wingR', 'tail', 'tail2',
 ];
 
+function boneAliases(name: string): string[] {
+  const aliases = [name];
+  const dotted = name.replace(/([A-Za-z0-9])([LR])$/, '$1.$2');
+  if (dotted !== name) aliases.push(dotted);
+  const compact = name.replace('.', '');
+  if (compact !== name) aliases.push(compact);
+  return aliases;
+}
+
 function findBone(root: THREE.Object3D, name: string): THREE.Bone | null {
+  const names = boneAliases(name);
   let found: THREE.Bone | null = null;
   root.traverse((obj) => {
     const bone = obj as THREE.Bone;
-    if (!found && bone.isBone && bone.name === name) found = bone;
+    if (!found && bone.isBone && names.includes(bone.name)) found = bone;
   });
   return found;
 }

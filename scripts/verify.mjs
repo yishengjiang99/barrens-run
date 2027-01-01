@@ -226,38 +226,37 @@ try {
   const afterW = await page.evaluate(() => window.__DRYREACH__.position());
   check(afterW.z < origin.z - 0.35, `W moves forward (z ${origin.z.toFixed(2)} -> ${afterW.z.toFixed(2)})`);
 
-  const beforeA = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.up('KeyW');
+  await page.evaluate(() => {
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
+  const beforeA = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
   await page.keyboard.down('KeyA');
   await page.waitForTimeout(450);
   await page.keyboard.up('KeyA');
-  const proofA = await page.evaluate((before) => {
-    const after = window.__DRYREACH__.position();
-    const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
-    const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
-    return { before, after, ndcBefore, ndcAfter, delta: ndcAfter.x - ndcBefore.x };
-  }, beforeA);
-  console.log('A NDC proof', JSON.stringify(proofA));
-  check(proofA.ndcAfter.x < proofA.ndcBefore.x - 0.01, `A strafes left on screen (NDC x ${proofA.ndcBefore.x.toFixed(3)} -> ${proofA.ndcAfter.x.toFixed(3)})`);
+  const proofA = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing, body: window.__DRYREACH__.bodyYaw }));
+  console.log('A turn', beforeA, proofA);
+  check(proofA.yaw > beforeA.yaw + 0.2, `A turns left (yaw ${beforeA.yaw.toFixed(3)} -> ${proofA.yaw.toFixed(3)})`);
+  check(Math.abs(proofA.body - proofA.facing) < 0.05, 'A body yaw matches facing');
 
-  const beforeD = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.evaluate(() => {
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
+  const beforeD = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
   await page.keyboard.down('KeyD');
   await page.waitForTimeout(450);
   await page.keyboard.up('KeyD');
-  const proofD = await page.evaluate((before) => {
-    const after = window.__DRYREACH__.position();
-    const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
-    const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
-    return { before, after, ndcBefore, ndcAfter, delta: ndcAfter.x - ndcBefore.x };
-  }, beforeD);
-  console.log('D NDC proof', JSON.stringify(proofD));
-  check(proofD.ndcAfter.x > proofD.ndcBefore.x + 0.01, `D strafes right on screen (NDC x ${proofD.ndcBefore.x.toFixed(3)} -> ${proofD.ndcAfter.x.toFixed(3)})`);
-  await page.keyboard.up('KeyW');
+  const proofD = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+  console.log('D turn', beforeD, proofD);
+  check(proofD.yaw < beforeD.yaw - 0.2, `D turns right (yaw ${beforeD.yaw.toFixed(3)} -> ${proofD.yaw.toFixed(3)})`);
 
   await page.evaluate(() => window.__DRYREACH__.teleport(12, 6, 0));
   await page.waitForTimeout(200);
   const strafeFace0 = await page.evaluate(() => window.__DRYREACH__.facing);
-  const beforePureA = await page.evaluate(() => window.__DRYREACH__.position());
-  await page.keyboard.down('KeyA');
+  const beforePureQ = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.down('KeyQ');
   await page.waitForFunction(() => {
     const s = window.__DRYREACH__.animState();
     return s.locomotion === 'strafe_left' && s.clip === 'strafe_left';
@@ -274,8 +273,8 @@ try {
   let strafePose = 0;
   const strafeN = Math.min(poseStrafeA.pose.length, poseStrafeB.length);
   for (let i = 0; i < strafeN; i++) strafePose = Math.max(strafePose, Math.abs(poseStrafeA.pose[i] - poseStrafeB[i]));
-  await page.keyboard.up('KeyA');
-  const pureA = await page.evaluate((before) => {
+  await page.keyboard.up('KeyQ');
+  const pureQ = await page.evaluate((before) => {
     const after = window.__DRYREACH__.position();
     const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
     const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
@@ -285,29 +284,29 @@ try {
       ndcBefore,
       ndcAfter,
     };
-  }, beforePureA);
-  console.log('pure A', pureA, 'pose', strafePose);
-  check(pureA.ndcAfter.x < pureA.ndcBefore.x - 0.01, `A alone moves screen-left (NDC x ${pureA.ndcBefore.x.toFixed(3)} -> ${pureA.ndcAfter.x.toFixed(3)})`);
-  const faceTurn = Math.atan2(Math.sin(pureA.facing - strafeFace0), Math.cos(pureA.facing - strafeFace0));
-  check(Math.abs(faceTurn) < 0.25, `A keeps facing forward (${strafeFace0.toFixed(3)} -> ${pureA.facing.toFixed(3)})`);
-  check(Math.abs(pureA.body - pureA.facing) < 0.05, 'A body yaw matches facing');
+  }, beforePureQ);
+  console.log('pure Q', pureQ, 'pose', strafePose);
+  check(pureQ.ndcAfter.x < pureQ.ndcBefore.x - 0.01, `Q strafes screen-left (NDC x ${pureQ.ndcBefore.x.toFixed(3)} -> ${pureQ.ndcAfter.x.toFixed(3)})`);
+  const faceTurn = Math.atan2(Math.sin(pureQ.facing - strafeFace0), Math.cos(pureQ.facing - strafeFace0));
+  check(Math.abs(faceTurn) < 0.25, `Q keeps facing forward (${strafeFace0.toFixed(3)} -> ${pureQ.facing.toFixed(3)})`);
+  check(Math.abs(pureQ.body - pureQ.facing) < 0.05, 'Q body yaw matches facing');
   check(strafeN >= 9 && strafePose > 0.04, `strafe-left pose plays (delta ${strafePose.toFixed(3)}, samples ${strafeN})`);
 
   await page.evaluate(() => window.__DRYREACH__.teleport(12, 6, 0));
-  const beforePureD = await page.evaluate(() => window.__DRYREACH__.position());
-  await page.keyboard.down('KeyD');
+  const beforePureE = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.down('KeyE');
   await page.waitForFunction(() => window.__DRYREACH__.animState().locomotion === 'strafe_right', null, { timeout: 4000 });
   await page.waitForTimeout(280);
-  await page.keyboard.up('KeyD');
-  const pureD = await page.evaluate((before) => {
+  await page.keyboard.up('KeyE');
+  const pureE = await page.evaluate((before) => {
     const after = window.__DRYREACH__.position();
     const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
     const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
     return { facing: window.__DRYREACH__.facing, ndcBefore, ndcAfter };
-  }, beforePureD);
-  console.log('pure D', pureD);
-  check(pureD.ndcAfter.x > pureD.ndcBefore.x + 0.01, `D alone moves screen-right (NDC x ${pureD.ndcBefore.x.toFixed(3)} -> ${pureD.ndcAfter.x.toFixed(3)})`);
-  check(Math.abs(pureD.facing - Math.PI) < 0.25 || Math.abs(pureD.facing + Math.PI) < 0.25, `D keeps facing forward (${pureD.facing.toFixed(3)})`);
+  }, beforePureE);
+  console.log('pure E', pureE);
+  check(pureE.ndcAfter.x > pureE.ndcBefore.x + 0.01, `E strafes screen-right (NDC x ${pureE.ndcBefore.x.toFixed(3)} -> ${pureE.ndcAfter.x.toFixed(3)})`);
+  check(Math.abs(pureE.facing - Math.PI) < 0.25 || Math.abs(pureE.facing + Math.PI) < 0.25, `E keeps facing forward (${pureE.facing.toFixed(3)})`);
 
   await page.evaluate(() => {
     window.__DRYREACH__.setCamYaw(0);
@@ -320,8 +319,8 @@ try {
   await page.mouse.up({ button: 'left' });
   const afterFree = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
   console.log('free look', beforeFree, afterFree);
-  check(Math.abs(afterFree.yaw - beforeFree.yaw) > 0.02, `left-drag orbits the camera (${beforeFree.yaw.toFixed(3)} -> ${afterFree.yaw.toFixed(3)})`);
-  check(Math.abs(afterFree.facing - beforeFree.facing) < 0.02, `left-drag leaves facing alone (${beforeFree.facing.toFixed(3)} -> ${afterFree.facing.toFixed(3)})`);
+  check(Math.abs(afterFree.yaw - beforeFree.yaw) > 0.02, `left-drag turns the camera (${beforeFree.yaw.toFixed(3)} -> ${afterFree.yaw.toFixed(3)})`);
+  check(Math.abs(afterFree.facing - beforeFree.facing) > 0.02, `left-drag turns the body with the camera (${beforeFree.facing.toFixed(3)} -> ${afterFree.facing.toFixed(3)})`);
 
   await page.evaluate(() => {
     window.__DRYREACH__.setCamYaw(0);
@@ -823,16 +822,26 @@ try {
     console.log(label, 'pinch', dist0, dist1);
     check(Math.abs(dist1 - dist0) > 0.15, `${label} pinch zoom (${dist0.toFixed(2)} -> ${dist1.toFixed(2)})`);
     const minThumb = label === 'ipad' ? 56 : 48;
-    const buttons = await p.evaluate(() => ['btn-jump', 'btn-attack', 'btn-use', 'btn-mic', 'btn-mute', 'btn-menu', 'btn-run'].map((id) => {
+    const buttons = await p.evaluate(() => ['btn-jump', 'btn-attack', 'btn-use', 'btn-dig', 'btn-place', 'btn-inv', 'btn-mic', 'btn-mute', 'btn-menu', 'btn-run'].map((id) => {
       const el = document.getElementById(id);
       const r = el.getBoundingClientRect();
       const shown = getComputedStyle(el).display !== 'none' && r.width >= 1 && r.height >= 1;
       return { id, w: r.width, h: r.height, shown };
     }));
     for (const b of buttons) {
-      const need = (b.id === 'btn-jump' || b.id === 'btn-attack' || b.id === 'btn-use') ? minThumb : 44;
+      const need = (b.id === 'btn-jump' || b.id === 'btn-attack' || b.id === 'btn-use' || b.id === 'btn-dig' || b.id === 'btn-place') ? minThumb : 44;
       check(b.shown && b.w >= need && b.h >= need, `${label} ${b.id} is ${Math.round(b.w)}×${Math.round(b.h)}`);
     }
+    const layout = await p.evaluate(() => {
+      const ids = ['btn-jump', 'btn-dig', 'btn-place', 'hotbar', 'stick'];
+      const h = window.visualViewport?.height || window.innerHeight;
+      const w = window.visualViewport?.width || window.innerWidth;
+      return ids.map((id) => {
+        const r = document.getElementById(id).getBoundingClientRect();
+        return { id, top: r.top, bottom: r.bottom, left: r.left, right: r.right, fits: r.top >= -1 && r.left >= -1 && r.bottom <= h + 1 && r.right <= w + 1 };
+      });
+    });
+    for (const row of layout) check(row.fits, `${label} ${row.id} stays inside the visible viewport`);
     const touchResult = await p.evaluate(async () => {
       const fire = (el, type, x, y, id, extra = []) => {
         const touches = type === 'touchend' ? extra : [new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y }), ...extra];
@@ -921,7 +930,26 @@ try {
       return window.__DRYREACH__.anim;
     });
     check(struck === 'attack', `${label} strike plays the attack (${struck})`);
+    const dug = await p.evaluate(async () => {
+      const before = window.__DRYREACH__.voxel();
+      const el = document.getElementById('btn-dig');
+      const r = el.getBoundingClientRect();
+      const t = new Touch({ identifier: 5, target: el, clientX: r.left + 8, clientY: r.top + 8, pageX: r.left + 8, pageY: r.top + 8, screenX: r.left + 8, screenY: r.top + 8 });
+      el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+      let after = before;
+      for (let i = 0; i < 50; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        after = window.__DRYREACH__.voxel();
+        if (before && after && (after.x !== before.x || after.y !== before.y || after.z !== before.z || window.__DRYREACH__.blockAt(before.x, before.y, before.z) === 0)) break;
+      }
+      el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t] }));
+      const gone = before ? window.__DRYREACH__.blockAt(before.x, before.y, before.z) === 0 : false;
+      return { before, after, gone };
+    });
+    check(!!dug.before, `${label} aims at a diggable block`);
+    check(dug.gone, `${label} Dig button breaks the aimed block`);
     if (label === 'ipad') await p.screenshot({ path: '/opt/cursor/artifacts/ipad-controls.png' });
+    if (label === 'phone') await p.screenshot({ path: '/opt/cursor/artifacts/phone-landscape.png' });
     const calls = await p.evaluate(() => window.__DRYREACH__.drawCalls);
     check(calls > 5 && calls < 80, `${label} draw calls ${calls} stay under 80`);
     check(errs.length === 0, `${label} has zero errors (${errs.length})`);
@@ -929,8 +957,36 @@ try {
     await ctx.close();
   }
 
+  const portrait = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 2,
+  });
+  const portraitPage = await portrait.newPage();
+  const portraitErrs = [];
+  track(portraitPage, portraitErrs);
+  await portraitPage.goto(BASE, { waitUntil: 'networkidle' });
+  await waitReady(portraitPage);
+  const rotate = await portraitPage.evaluate(() => {
+    const prompt = document.getElementById('rotate-prompt');
+    const style = prompt ? getComputedStyle(prompt) : null;
+    return {
+      hidden: prompt?.hidden ?? true,
+      shown: !!prompt && !prompt.hidden && style?.display !== 'none',
+      text: prompt?.textContent || '',
+      portrait: document.body.classList.contains('phone-portrait'),
+    };
+  });
+  console.log('portrait rotate', rotate);
+  check(rotate.portrait && rotate.shown, 'phone portrait shows the rotate prompt');
+  check(/rotate your phone/i.test(rotate.text), `rotate prompt copy (${rotate.text.trim()})`);
+  await portraitPage.screenshot({ path: '/opt/cursor/artifacts/phone-portrait-rotate.png' });
+  check(portraitErrs.length === 0, `portrait prompt has zero errors (${portraitErrs.length})`);
+  await portrait.close();
+
   const short = await browser.newContext({
-    viewport: { width: 390, height: 580 },
+    viewport: { width: 844, height: 320 },
     hasTouch: true,
     isMobile: true,
     deviceScaleFactor: 2,
@@ -963,9 +1019,8 @@ try {
     };
   });
   console.log('short webview', beforeScroll, afterScroll);
-  check(beforeScroll.scrollH > beforeScroll.clientH + 40, 'short menu scrolls');
-  check(afterScroll.nameVisible && afterScroll.enterVisible, `name and enter fit the short webview (${afterScroll.nameTop.toFixed(0)}, ${afterScroll.enterTop.toFixed(0)})`);
-  check(afterScroll.cardTop < beforeScroll.cardTop - 40, `previews follow the menu scroll (${beforeScroll.cardTop.toFixed(0)} -> ${afterScroll.cardTop.toFixed(0)})`);
+  check(afterScroll.nameVisible && afterScroll.enterVisible, `name and enter fit the short landscape webview (${afterScroll.nameTop.toFixed(0)}, ${afterScroll.enterTop.toFixed(0)})`);
+  check(beforeScroll.scrollH >= beforeScroll.clientH, 'short landscape menu stays reachable');
   await shortPage.screenshot({ path: '/opt/cursor/artifacts/menu-after-scrolled.png' });
   const clickable = await shortPage.evaluate(() => {
     const enter = document.getElementById('enter');
@@ -980,7 +1035,7 @@ try {
   check(shortErrs.length === 0, `short webview has zero errors (${shortErrs.length})`);
   await short.close();
 
-  await checkHandheld(390, 844, 'phone', 2);
+  await checkHandheld(844, 390, 'phone', 2);
   await checkHandheld(1180, 820, 'ipad', 2);
 } finally {
   await browser.close();

@@ -234,13 +234,16 @@ export class Input {
     return this.touchRun;
   }
 
-  axis(): { forward: number; strafe: number; run: boolean } {
+  axis(): { forward: number; strafe: number; turn: number; run: boolean; sneak: boolean } {
     let forward = 0;
     let strafe = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp') || (this.lmb && this.rmb)) forward += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forward -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) strafe += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) strafe -= 1;
+    // mc4: Q/E strafe. A/D and the arrows turn the body.
+    if (this.keys.has('KeyE')) strafe += 1;
+    if (this.keys.has('KeyQ')) strafe -= 1;
+    const turn = ((this.keys.has('KeyD') || this.keys.has('ArrowRight')) ? 1 : 0)
+      - ((this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ? 1 : 0);
     const len = Math.hypot(forward, strafe);
     if (len > 1) {
       forward /= len;
@@ -249,12 +252,16 @@ export class Input {
     return {
       forward,
       strafe,
+      turn,
       run: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchRun || this.stickSprint,
+      sneak: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
     };
   }
 
   consumeLook(): { x: number; y: number; steer: boolean } {
-    const d = { x: this.lookDx, y: this.lookDy, steer: this.rmb || this.lookSteers };
+    // Any mouse or thumb look turns the body with the camera, the way mc4 does.
+    const looking = this.lookDx !== 0 || this.lookDy !== 0;
+    const d = { x: this.lookDx, y: this.lookDy, steer: looking || this.rmb || this.lmb || this.lookSteers };
     this.lookDx = 0;
     this.lookDy = 0;
     this.lookSteers = false;
@@ -320,7 +327,7 @@ export class Input {
 
   private onUi(target: EventTarget | null): boolean {
     const el = target as HTMLElement | null;
-    return !!el?.closest?.('#touch-buttons, button, input, a, #audio-controls, #menu, #mic-note');
+    return !!el?.closest?.('#touch-buttons, button, input, a, #audio-controls, #menu, #mic-note, #hotbar, #inventory, #rotate-prompt');
   }
 
   private inMoveZone(x: number, y: number): boolean {

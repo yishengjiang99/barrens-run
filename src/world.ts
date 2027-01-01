@@ -52,6 +52,10 @@ export interface WorldHandles {
   props: PropState[];
   creatures: { birds: THREE.InstancedMesh; beasts: THREE.InstancedMesh };
   dust: THREE.Points;
+  terrain: THREE.Mesh;
+  grass: THREE.InstancedMesh;
+  voxelFocus: THREE.Vector3;
+  voxelRadius: { value: number };
   update(time: number, dt: number, focus: THREE.Vector3): void;
 }
 
@@ -85,7 +89,8 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
   scene.add(sky);
   scene.add(clouds);
   scene.add(shafts);
-  scene.add(makeTerrain());
+  const terrain = makeTerrain();
+  scene.add(terrain);
   scene.add(makeMesas());
   scene.add(makeFarMesas());
   scene.add(makeScree());
@@ -103,7 +108,11 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
   scene.add(makeCart());
 
   const grassTime = { value: 0 };
-  scene.add(makeGrass(grassTime));
+  const voxelFocus = new THREE.Vector3();
+  const voxelRadius = { value: 0 };
+  const grass = makeGrass(grassTime, voxelFocus, voxelRadius);
+  scene.add(grass);
+  clipGround(terrain.material as THREE.MeshStandardMaterial, voxelFocus, voxelRadius);
 
   const chests = makeChests(scene);
   const props = makeProps(scene);
@@ -140,6 +149,10 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
     props: props.list,
     creatures: { birds: creatures.birds, beasts: creatures.beasts },
     dust,
+    terrain,
+    grass,
+    voxelFocus,
+    voxelRadius,
     update(time, dt, focus) {
       grassTime.value = time;
       props.bannerTime.value = time;
@@ -1205,7 +1218,24 @@ function makeCart(): THREE.Mesh {
   return mesh;
 }
 
-function grassMaterial(time: { value: number }): THREE.MeshStandardMaterial {
+function clipGround(mat: THREE.MeshStandardMaterial, focus: THREE.Vector3, radius: { value: number }): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uVoxelFocus = { value: focus };
+    shader.uniforms.uVoxelRadius = radius;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vVoxelWorld;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvVoxelWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vVoxelWorld;\nuniform vec3 uVoxelFocus;\nuniform float uVoxelRadius;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if (uVoxelRadius > 0.5 && distance(vVoxelWorld.xz, uVoxelFocus.xz) < uVoxelRadius) discard;`,
+      );
+  };
+}
+
+function grassMaterial(time: { value: number }, focus: THREE.Vector3, radius: { value: number }): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.95,
@@ -1215,8 +1245,10 @@ function grassMaterial(time: { value: number }): THREE.MeshStandardMaterial {
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
+    shader.uniforms.uVoxelFocus = { value: focus };
+    shader.uniforms.uVoxelRadius = radius;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying vec3 vGrassWorld;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -1226,18 +1258,22 @@ function grassMaterial(time: { value: number }): THREE.MeshStandardMaterial {
         #endif
         float sway = sin(uTime * 1.55 + ip.x * 0.37 + ip.z * 0.29);
         transformed.x += sway * uv.y * 0.16;
-        transformed.z += cos(uTime * 1.2 + ip.z * 0.31) * uv.y * 0.11;`,
+        transformed.z += cos(uTime * 1.2 + ip.z * 0.31) * uv.y * 0.11;
+        vGrassWorld = ip;`,
       );
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <clipping_planes_fragment>',
-      `#include <clipping_planes_fragment>
-      if (length(vViewPosition) < 1.5) discard;`,
-    );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGrassWorld;\nuniform vec3 uVoxelFocus;\nuniform float uVoxelRadius;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+      if (length(vViewPosition) < 1.5) discard;
+      if (uVoxelRadius > 0.5 && distance(vGrassWorld.xz, uVoxelFocus.xz) < uVoxelRadius) discard;`,
+      );
   };
   return mat;
 }
 
-function makeGrass(time: { value: number }): THREE.InstancedMesh {
+function makeGrass(time: { value: number }, focus: THREE.Vector3, radius: { value: number }): THREE.InstancedMesh {
   const card = new THREE.PlaneGeometry(0.3, 0.55, 1, 3);
   card.translate(0, 0.27, 0);
   const cross = card.clone();
@@ -1256,7 +1292,7 @@ function makeGrass(time: { value: number }): THREE.InstancedMesh {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(gcol, 3));
   const count = 2600;
-  const mesh = new THREE.InstancedMesh(geo, grassMaterial(time), count);
+  const mesh = new THREE.InstancedMesh(geo, grassMaterial(time, focus, radius), count);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   const dummy = new THREE.Object3D();

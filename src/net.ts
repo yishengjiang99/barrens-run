@@ -71,7 +71,15 @@ export interface SfxEvent {
 interface SfxMsg extends SfxEvent {
   t: 'sfx';
 }
-type Msg = Hello | Roster | SnapMsg | Bye | SfxMsg | Full | Census;
+export interface BlockEdit {
+  t: 'block';
+  x: number;
+  y: number;
+  z: number;
+  id: number;
+  from: string;
+}
+type Msg = Hello | Roster | SnapMsg | Bye | SfxMsg | Full | Census | BlockEdit;
 
 export type NetRole = 'solo' | 'connecting' | 'host' | 'member';
 
@@ -118,6 +126,7 @@ export class RoomClient {
   onLeave: (id: string) => void = () => {};
   onRole: (role: NetRole) => void = () => {};
   onSfx: (event: SfxEvent) => void = () => {};
+  onBlock: (edit: BlockEdit) => void = () => {};
   /** The host refused us because the room already holds ROOM_CAPACITY players. */
   onRoomFull: (room: string) => void = () => {};
   onCensus: (count: number, capacity: number) => void = () => {};
@@ -194,7 +203,11 @@ export class RoomClient {
     this.broadcast(msg);
   }
 
-  private broadcast(msg: SnapMsg | SfxMsg): void {
+  sendBlock(x: number, y: number, z: number, id: number): void {
+    this.broadcast({ t: 'block', x, y, z, id, from: this.myId });
+  }
+
+  private broadcast(msg: SnapMsg | SfxMsg | BlockEdit): void {
     if (this.role === 'solo') return;
     for (const conn of this.links.values()) {
       if (conn.open) {
@@ -443,6 +456,9 @@ export class RoomClient {
     } else if (msg.t === 'sfx') {
       if (msg.from === this.myId) return;
       this.onSfx(msg);
+    } else if (msg.t === 'block') {
+      if (msg.from === this.myId) return;
+      this.onBlock(msg);
     } else if (msg.t === 'bye') {
       this.gone.add(msg.id);
       this.known.delete(msg.id);

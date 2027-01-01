@@ -214,38 +214,37 @@ try {
   const afterW = await page.evaluate(() => window.__DRYREACH__.position());
   check(afterW.z < origin.z - 0.35, `W moves forward (z ${origin.z.toFixed(2)} -> ${afterW.z.toFixed(2)})`);
 
-  const beforeA = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.up('KeyW');
+  await page.evaluate(() => {
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
+  const beforeA = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
   await page.keyboard.down('KeyA');
   await page.waitForTimeout(450);
   await page.keyboard.up('KeyA');
-  const proofA = await page.evaluate((before) => {
-    const after = window.__DRYREACH__.position();
-    const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
-    const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
-    return { before, after, ndcBefore, ndcAfter, delta: ndcAfter.x - ndcBefore.x };
-  }, beforeA);
-  console.log('A NDC proof', JSON.stringify(proofA));
-  check(proofA.ndcAfter.x < proofA.ndcBefore.x - 0.01, `A strafes left on screen (NDC x ${proofA.ndcBefore.x.toFixed(3)} -> ${proofA.ndcAfter.x.toFixed(3)})`);
+  const proofA = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing, body: window.__DRYREACH__.bodyYaw }));
+  console.log('A turn', beforeA, proofA);
+  check(proofA.yaw > beforeA.yaw + 0.2, `A turns left (yaw ${beforeA.yaw.toFixed(3)} -> ${proofA.yaw.toFixed(3)})`);
+  check(Math.abs(proofA.body - proofA.facing) < 0.05, 'A body yaw matches facing');
 
-  const beforeD = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.evaluate(() => {
+    window.__DRYREACH__.setCamYaw(0);
+    window.__DRYREACH__.setFacing(Math.PI);
+  });
+  const beforeD = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
   await page.keyboard.down('KeyD');
   await page.waitForTimeout(450);
   await page.keyboard.up('KeyD');
-  const proofD = await page.evaluate((before) => {
-    const after = window.__DRYREACH__.position();
-    const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
-    const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
-    return { before, after, ndcBefore, ndcAfter, delta: ndcAfter.x - ndcBefore.x };
-  }, beforeD);
-  console.log('D NDC proof', JSON.stringify(proofD));
-  check(proofD.ndcAfter.x > proofD.ndcBefore.x + 0.01, `D strafes right on screen (NDC x ${proofD.ndcBefore.x.toFixed(3)} -> ${proofD.ndcAfter.x.toFixed(3)})`);
-  await page.keyboard.up('KeyW');
+  const proofD = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
+  console.log('D turn', beforeD, proofD);
+  check(proofD.yaw < beforeD.yaw - 0.2, `D turns right (yaw ${beforeD.yaw.toFixed(3)} -> ${proofD.yaw.toFixed(3)})`);
 
   await page.evaluate(() => window.__DRYREACH__.teleport(12, 6, 0));
   await page.waitForTimeout(200);
   const strafeFace0 = await page.evaluate(() => window.__DRYREACH__.facing);
-  const beforePureA = await page.evaluate(() => window.__DRYREACH__.position());
-  await page.keyboard.down('KeyA');
+  const beforePureQ = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.down('KeyQ');
   await page.waitForFunction(() => {
     const s = window.__DRYREACH__.animState();
     return s.locomotion === 'strafe_left' && s.clip === 'strafe_left';
@@ -262,8 +261,8 @@ try {
   let strafePose = 0;
   const strafeN = Math.min(poseStrafeA.pose.length, poseStrafeB.length);
   for (let i = 0; i < strafeN; i++) strafePose = Math.max(strafePose, Math.abs(poseStrafeA.pose[i] - poseStrafeB[i]));
-  await page.keyboard.up('KeyA');
-  const pureA = await page.evaluate((before) => {
+  await page.keyboard.up('KeyQ');
+  const pureQ = await page.evaluate((before) => {
     const after = window.__DRYREACH__.position();
     const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
     const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
@@ -273,29 +272,29 @@ try {
       ndcBefore,
       ndcAfter,
     };
-  }, beforePureA);
-  console.log('pure A', pureA, 'pose', strafePose);
-  check(pureA.ndcAfter.x < pureA.ndcBefore.x - 0.01, `A alone moves screen-left (NDC x ${pureA.ndcBefore.x.toFixed(3)} -> ${pureA.ndcAfter.x.toFixed(3)})`);
-  const faceTurn = Math.atan2(Math.sin(pureA.facing - strafeFace0), Math.cos(pureA.facing - strafeFace0));
-  check(Math.abs(faceTurn) < 0.25, `A keeps facing forward (${strafeFace0.toFixed(3)} -> ${pureA.facing.toFixed(3)})`);
-  check(Math.abs(pureA.body - pureA.facing) < 0.05, 'A body yaw matches facing');
+  }, beforePureQ);
+  console.log('pure Q', pureQ, 'pose', strafePose);
+  check(pureQ.ndcAfter.x < pureQ.ndcBefore.x - 0.01, `Q strafes screen-left (NDC x ${pureQ.ndcBefore.x.toFixed(3)} -> ${pureQ.ndcAfter.x.toFixed(3)})`);
+  const faceTurn = Math.atan2(Math.sin(pureQ.facing - strafeFace0), Math.cos(pureQ.facing - strafeFace0));
+  check(Math.abs(faceTurn) < 0.25, `Q keeps facing forward (${strafeFace0.toFixed(3)} -> ${pureQ.facing.toFixed(3)})`);
+  check(Math.abs(pureQ.body - pureQ.facing) < 0.05, 'Q body yaw matches facing');
   check(strafeN >= 9 && strafePose > 0.04, `strafe-left pose plays (delta ${strafePose.toFixed(3)}, samples ${strafeN})`);
 
   await page.evaluate(() => window.__DRYREACH__.teleport(12, 6, 0));
-  const beforePureD = await page.evaluate(() => window.__DRYREACH__.position());
-  await page.keyboard.down('KeyD');
+  const beforePureE = await page.evaluate(() => window.__DRYREACH__.position());
+  await page.keyboard.down('KeyE');
   await page.waitForFunction(() => window.__DRYREACH__.animState().locomotion === 'strafe_right', null, { timeout: 4000 });
   await page.waitForTimeout(280);
-  await page.keyboard.up('KeyD');
-  const pureD = await page.evaluate((before) => {
+  await page.keyboard.up('KeyE');
+  const pureE = await page.evaluate((before) => {
     const after = window.__DRYREACH__.position();
     const ndcBefore = window.__DRYREACH__.project(before.x, before.y + 1, before.z);
     const ndcAfter = window.__DRYREACH__.project(after.x, after.y + 1, after.z);
     return { facing: window.__DRYREACH__.facing, ndcBefore, ndcAfter };
-  }, beforePureD);
-  console.log('pure D', pureD);
-  check(pureD.ndcAfter.x > pureD.ndcBefore.x + 0.01, `D alone moves screen-right (NDC x ${pureD.ndcBefore.x.toFixed(3)} -> ${pureD.ndcAfter.x.toFixed(3)})`);
-  check(Math.abs(pureD.facing - Math.PI) < 0.25 || Math.abs(pureD.facing + Math.PI) < 0.25, `D keeps facing forward (${pureD.facing.toFixed(3)})`);
+  }, beforePureE);
+  console.log('pure E', pureE);
+  check(pureE.ndcAfter.x > pureE.ndcBefore.x + 0.01, `E strafes screen-right (NDC x ${pureE.ndcBefore.x.toFixed(3)} -> ${pureE.ndcAfter.x.toFixed(3)})`);
+  check(Math.abs(pureE.facing - Math.PI) < 0.25 || Math.abs(pureE.facing + Math.PI) < 0.25, `E keeps facing forward (${pureE.facing.toFixed(3)})`);
 
   await page.evaluate(() => {
     window.__DRYREACH__.setCamYaw(0);
@@ -308,8 +307,8 @@ try {
   await page.mouse.up({ button: 'left' });
   const afterFree = await page.evaluate(() => ({ yaw: window.__DRYREACH__.camYaw, facing: window.__DRYREACH__.facing }));
   console.log('free look', beforeFree, afterFree);
-  check(Math.abs(afterFree.yaw - beforeFree.yaw) > 0.02, `left-drag orbits the camera (${beforeFree.yaw.toFixed(3)} -> ${afterFree.yaw.toFixed(3)})`);
-  check(Math.abs(afterFree.facing - beforeFree.facing) < 0.02, `left-drag leaves facing alone (${beforeFree.facing.toFixed(3)} -> ${afterFree.facing.toFixed(3)})`);
+  check(Math.abs(afterFree.yaw - beforeFree.yaw) > 0.02, `left-drag turns the camera (${beforeFree.yaw.toFixed(3)} -> ${afterFree.yaw.toFixed(3)})`);
+  check(Math.abs(afterFree.facing - beforeFree.facing) > 0.02, `left-drag turns the body with the camera (${beforeFree.facing.toFixed(3)} -> ${afterFree.facing.toFixed(3)})`);
 
   await page.evaluate(() => {
     window.__DRYREACH__.setCamYaw(0);

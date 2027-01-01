@@ -361,9 +361,8 @@ function chaseFrame(dist: number): { x: number; y: number; z: number; ax: number
   const lookH = visual ? THREE.MathUtils.clamp(visual.height * 0.62, 0.9, 1.7) : 1.3;
   const hDist = Math.cos(pitch) * dist;
   const behind = camYaw + shotOffset;
-  // Right shoulder. Shift scales with distance so the body stays the same
-  // fraction left of center at every zoom and while the camera orbits.
-  const shoulder = dist * 0.055;
+  // Centered behind the body, matching mc4's camera. Distance still sets zoom.
+  const shoulder = 0;
   const rx = Math.cos(behind) * shoulder;
   const rz = -Math.sin(behind) * shoulder;
   const x = player.x + Math.sin(behind) * hDist + rx;
@@ -744,25 +743,28 @@ function updatePlayer(dt: number): void {
   // Deltas move the goal; the applied yaw/pitch ease after it, so a flick
   // settles instead of snapping and slow drags stay free of pixel jitter.
   camYawGoal -= lookDelta.x * 0.0022 * lookSensitivity;
-  pitchGoal = THREE.MathUtils.clamp(pitchGoal + lookDelta.y * 0.002 * lookSensitivity, -0.42, 1.02);
+  pitchGoal = THREE.MathUtils.clamp(pitchGoal + lookDelta.y * 0.002 * lookSensitivity, -1.15, 1.2);
   const lookEase = 1 - Math.exp(-24 * dt);
   camYaw += wrapAngle(camYawGoal - camYaw) * lookEase;
   pitch += (pitchGoal - pitch) * lookEase;
 
   const axis = input.axis();
+  // A/D turn the camera and the body together, at mc4's 2.75 rad/s.
+  if (axis.turn !== 0) {
+    camYawGoal -= axis.turn * 2.75 * dt;
+    camYaw -= axis.turn * 2.75 * dt;
+  }
   const stickMag = Math.hypot(input.touchForward, input.touchStrafe);
   const translating = Math.abs(axis.forward) + Math.abs(axis.strafe) > 0.05 || stickMag > 0.2;
-  // RMB and the right thumb steer both yaws immediately, standing or moving.
-  // Walking and strafing also face the camera, so A/D never yaw the body sideways.
-  // LMB free-look leaves facing where it is.
-  if (lookDelta.steer || translating) player.yaw = wrapAngle(camYaw + Math.PI);
+  // Look, turning, walking, and strafing all keep the body on the camera heading.
+  if (lookDelta.steer || translating || axis.turn !== 0) player.yaw = wrapAngle(camYaw + Math.PI);
   const yawStep = wrapAngle(player.yaw - yawBefore);
 
   look.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   right.crossVectors(look, up).normalize();
   const stickX = look.x * input.touchForward + right.x * input.touchStrafe;
   const stickZ = look.z * input.touchForward + right.z * input.touchStrafe;
-  // Screen axes: W/S along the camera, A left, D right. Facing stays on that heading.
+  // W/S along the camera, Q/E strafe. A/D turn the heading.
   move.set(
     look.x * axis.forward + right.x * axis.strafe + stickX,
     0,
@@ -772,10 +774,10 @@ function updatePlayer(dt: number): void {
   if (moving) move.normalize();
   const lateral = axis.strafe + input.touchStrafe;
   const ahead = axis.forward + input.touchForward;
-  const sprint = moving && axis.run;
+  const sprint = moving && axis.run && !axis.sneak;
   let gait: ClipName;
-  if (!moving && Math.abs(lookDelta.x) > 0.5 && Math.abs(yawStep) > 0.0015) {
-    gait = yawStep > 0 ? 'turn_left' : 'turn_right';
+  if (!moving && (axis.turn !== 0 || (Math.abs(lookDelta.x) > 0.5 && Math.abs(yawStep) > 0.0015))) {
+    gait = (axis.turn < 0 || yawStep > 0) ? 'turn_left' : 'turn_right';
   } else if (moving && Math.abs(lateral) > Math.abs(ahead) + 0.15 && Math.abs(lateral) > 0.35) {
     gait = lateral < 0 ? 'strafe_left' : 'strafe_right';
   } else if (!moving) {
@@ -784,7 +786,8 @@ function updatePlayer(dt: number): void {
     gait = sprint || stickMag >= 0.48 || Math.hypot(axis.forward, axis.strafe) > 0.2 ? 'run' : 'walk';
   }
   const gaitRate = gait === 'run' ? (sprint ? 1.58 : 1) : 1;
-  const speed = gait === 'run' ? (sprint ? 12.4 : 7.5) : gait === 'walk' ? 3.5 : gait === 'strafe_left' || gait === 'strafe_right' ? 4.4 : 0;
+  let speed = gait === 'run' ? (sprint ? 12.4 : 7.5) : gait === 'walk' ? 3.5 : gait === 'strafe_left' || gait === 'strafe_right' ? 4.4 : 0;
+  if (axis.sneak && speed > 0) speed *= 0.52;
   travel = gait === 'run' ? 1 : gait === 'walk' || gait === 'strafe_left' || gait === 'strafe_right' ? 0.42 : gait === 'turn_left' || gait === 'turn_right' ? 0.2 : 0;
   const intendedX = player.x + move.x * speed * dt;
   const intendedZ = player.z + move.z * speed * dt;
@@ -1270,7 +1273,7 @@ const debug = {
     const found = rayPick(x, y);
     return found ? { kind: found.kind, id: found.id, name: found.name, x: found.x, z: found.z } : null;
   },
-  setPitch: (value: number) => { pitch = THREE.MathUtils.clamp(value, -0.42, 1.02); pitchGoal = pitch; },
+  setPitch: (value: number) => { pitch = THREE.MathUtils.clamp(value, -1.15, 1.2); pitchGoal = pitch; },
   get pitch() { return pitch; },
   get anim() { return visual?.current ?? 'idle'; },
   get attacking() { return visual?.attacking ?? false; },

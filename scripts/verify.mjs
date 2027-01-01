@@ -597,8 +597,8 @@ try {
   await b.evaluate(() => window.__DRYREACH__.selectCharacter('plainswalker'));
   await a.fill('#walker-name', 'Walker 1');
   await b.fill('#walker-name', 'Walker 2');
-  await a.click('#enter');
-  await b.click('#enter');
+  await a.click('#enter', { noWaitAfter: true });
+  await b.click('#enter', { noWaitAfter: true });
   await waitPlay(a);
   await waitPlay(b);
 
@@ -719,10 +719,10 @@ try {
   await p2.evaluate(() => window.__DRYREACH__.selectCharacter('bristle'));
   await p1.fill('#walker-name', 'Walker 1');
   await p2.fill('#walker-name', 'Walker 2');
-  await p1.click('#enter');
-  await p2.click('#enter');
-  await p1.waitForFunction(() => window.__DRYREACH__.mode === 'play');
-  await p2.waitForFunction(() => window.__DRYREACH__.mode === 'play');
+  await p1.click('#enter', { noWaitAfter: true });
+  await p2.click('#enter', { noWaitAfter: true });
+  await waitPlay(p1);
+  await waitPlay(p2);
   let shared = false;
   for (let i = 0; i < 40; i++) {
     const room1 = await p1.evaluate(() => window.__DRYREACH__.room);

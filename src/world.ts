@@ -56,6 +56,7 @@ export interface WorldHandles {
   grass: THREE.InstancedMesh;
   voxelFocus: THREE.Vector3;
   voxelRadius: { value: number };
+  setNight(amount: number): void;
   update(time: number, dt: number, focus: THREE.Vector3): void;
 }
 
@@ -153,6 +154,10 @@ export function buildWorld(scene: THREE.Scene, sun: THREE.DirectionalLight): Wor
     grass,
     voxelFocus,
     voxelRadius,
+    setNight(amount) {
+      const skyMat = sky.material as THREE.ShaderMaterial;
+      skyMat.uniforms.uNight.value = amount;
+    },
     update(time, dt, focus) {
       grassTime.value = time;
       props.bannerTime.value = time;
@@ -260,6 +265,7 @@ function makeSky(): THREE.Mesh {
       uHor: { value: new THREE.Color(0xef9f52) },
       uSun: { value: new THREE.Vector3(-0.85, 0.35, 0.25).normalize() },
       uCam: { value: new THREE.Vector3() },
+      uNight: { value: 0 },
     },
     vertexShader: `
       varying vec3 vWorld;
@@ -276,6 +282,7 @@ function makeSky(): THREE.Mesh {
       uniform vec3 uHor;
       uniform vec3 uSun;
       uniform vec3 uCam;
+      uniform float uNight;
       void main() {
         vec3 dir = normalize(vWorld - uCam);
         float h = dir.y;
@@ -288,6 +295,7 @@ function makeSky(): THREE.Mesh {
         col += vec3(1.0, 0.55, 0.22) * mie * 0.34;
         col += vec3(1.0, 0.72, 0.38) * halo * 0.3;
         col += vec3(1.0, 0.9, 0.66) * core * 0.9;
+        col = mix(col, vec3(0.03, 0.05, 0.11), clamp(uNight, 0.0, 1.0) * 0.86);
         gl_FragColor = vec4(col, 1.0);
       }
     `,

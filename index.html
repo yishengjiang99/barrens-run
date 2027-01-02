@@ -83,12 +83,17 @@
         </p>
         <p id="boot-status">Shaping the four bodies…</p>
         <button id="enter" class="enter" type="button" disabled>Enter the grass</button>
-        <p class="hint">W/S move · A/D turn · Q/E strafe · Hold LMB dig · RMB place · 1-9 hotbar · I pack · G creative · Shift run · Ctrl sneak · V mic · Esc opens this menu</p>
+        <p class="hint">W/S move · A/D turn · Q/E strafe · Hold LMB dig · RMB place · F talk · 1-9 hotbar · I pack · G creative · Shift run · Ctrl sneak · V mic · Esc opens this menu</p>
       </div>
     </div>
 
     <div id="hud" hidden>
       <div id="room-label">Solo</div>
+      <div id="quest-track">
+        <p id="quest-title">Red rock for Oren</p>
+        <p id="quest-detail">Dig 4 red rock and bring them to Oren at Bristle Camp.</p>
+      </div>
+      <div id="vitals" aria-label="Health"><span id="vitals-fill"></span></div>
       <div id="target-plate" hidden><span id="target-name"></span></div>
       <div id="region" hidden>
         <p id="region-kicker">You have reached</p>
@@ -99,6 +104,15 @@
       <div id="toast" hidden></div>
       <div id="mode-label">Survival</div>
       <div id="hotbar" aria-label="Hotbar"></div>
+    </div>
+
+    <div id="talk" hidden>
+      <h2 id="talk-name">Traveler</h2>
+      <p id="talk-line"></p>
+      <div class="talk-row">
+        <button id="talk-trade" type="button" hidden>Trade</button>
+        <button id="talk-close" type="button">Leave</button>
+      </div>
     </div>
 
     <div id="inventory" hidden>

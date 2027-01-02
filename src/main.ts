@@ -20,6 +20,10 @@ import { VOXEL_RADIUS, VoxelWorld, type VoxelHit } from './voxels';
 import { bindLandscapeShell, currentViewport, lockLandscape } from './landscape';
 import { OASIS_BRIDGE, OVERLOOK_PLATEAU, ZONES, dominantZone, zoneWeights } from './zones';
 import { buildWorld, type ChestState, type PropState, type WorldHandles } from './world';
+import { loadNpcRigs, NpcField, NPC_LABEL } from './npcs';
+import { QuestLog } from './quest';
+import { DAY_SECONDS, daylight, dayPhase, nightAmount } from './day';
+import type { NpcHit, NpcSync } from './net';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const menuEl = document.getElementById('menu') as HTMLDivElement;
@@ -56,8 +60,10 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 const scene = new THREE.Scene();
 scene.background = null;
 scene.fog = new THREE.Fog(0xe2a468, 55, 265);
-scene.add(new THREE.HemisphereLight(0xcfe0ee, 0xc9a06b, 0.8));
-scene.add(new THREE.AmbientLight(0xffe8c4, 0.16));
+const hemi = new THREE.HemisphereLight(0xcfe0ee, 0xc9a06b, 0.8);
+const ambient = new THREE.AmbientLight(0xffe8c4, 0.16);
+scene.add(hemi);
+scene.add(ambient);
 const sun = new THREE.DirectionalLight(0xffdfae, 3.1);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1536, 1536);
@@ -104,6 +110,21 @@ let selection: Selection | null = null;
 const world: WorldHandles = buildWorld(scene, sun);
 const voxels = new VoxelWorld();
 const pack = new Pack();
+const quest = new QuestLog();
+let npcs: NpcField | null = null;
+let playerHp = 100;
+let hurtCool = 0;
+let dayClock = DAY_SECONDS * 0.28;
+let dayFrozen: number | null = null;
+let npcSend = 0;
+const talkEl = document.getElementById('talk') as HTMLDivElement;
+const talkName = document.getElementById('talk-name') as HTMLElement;
+const talkLine = document.getElementById('talk-line') as HTMLParagraphElement;
+const talkTrade = document.getElementById('talk-trade') as HTMLButtonElement;
+const questTitle = document.getElementById('quest-title') as HTMLElement;
+const questDetail = document.getElementById('quest-detail') as HTMLElement;
+const vitalsFill = document.getElementById('vitals-fill') as HTMLElement;
+let talkWho: 'oren' | 'sella' | 'vessa' | null = null;
 scene.add(voxels.mesh);
 scene.add(voxels.highlight);
 world.voxelRadius.value = VOXEL_RADIUS;
@@ -248,7 +269,6 @@ net.onLeave = (id) => {
 };
 net.onPeerReady = (peer) => voice.attachPeer(peer, net.myId);
 net.onPeerGone = () => voice.detachPeer();
-net.onLink = (id) => voice.notePeer(id);
 net.onRole = (role) => {
   updateRoomLabel();
   if ((role === 'host' || role === 'member') && net.myId && net.myId !== 'local') settleLobby(net.myId);
@@ -274,6 +294,19 @@ const sfxReceived: SfxEvent[] = [];
 let sfxSeq = 1;
 net.onBlock = (edit) => {
   voxels.applyRemote(edit.x, edit.y, edit.z, edit.id);
+};
+net.onNpcs = (sync: NpcSync) => {
+  if (net.role !== 'member' || !npcs) return;
+  npcs.applySnapshot(sync.list);
+};
+net.onNpcHit = (hit: NpcHit) => {
+  if (!npcs) return;
+  if (net.role === 'member') return;
+  applyNpcHit(hit.id, hit.amount, false);
+};
+net.onLink = (id) => {
+  voice.notePeer(id);
+  if (net.role === 'host' && npcs) net.sendNpcs(npcPoses());
 };
 net.onSfx = (event) => {
   const key = `${event.from}:${event.seq}`;
@@ -675,6 +708,147 @@ function swing(): void {
   snapAttack = true;
   audio.unlock();
   emitSfx(`attack_${selected}` as SfxId, player.x, player.y + 1.1, player.z);
+  const target = npcs?.strikeTarget(player.x, player.z, player.yaw);
+  if (!target) return;
+  applyNpcHit(target.state.id, 12, true);
+  if (net.role === 'member') net.sendNpcHit(target.state.id, 12);
+}
+
+function npcPoses() {
+  return (npcs?.snapshot() ?? []).map((npc) => ({
+    id: npc.id,
+    x: npc.x,
+    z: npc.z,
+    yaw: npc.yaw,
+    hp: npc.hp,
+    anim: npc.anim,
+    alive: npc.alive,
+    aggro: npc.aggro,
+  }));
+}
+
+function applyNpcHit(id: string, amount: number, local: boolean): void {
+  if (!npcs) return;
+  const before = npcs.brains.find((brain) => brain.state.id === id);
+  const kind = before?.state.kind;
+  const wasAlive = before?.state.alive;
+  const after = npcs.hit(id, amount);
+  if (!after) return;
+  if (local) net.sendNpcHit(id, amount);
+  if (wasAlive && !after.alive && local) {
+    if (kind === 'skitter') pack.add(BLOCK.SAND, 1);
+    if (kind === 'thornback') pack.add(BLOCK.COBBLE, 2);
+    if (kind === 'vessa') {
+      quest.noteRival();
+      showToast('Vessa yields the ruins.');
+    }
+    if (kind === 'warden') {
+      quest.noteWarden();
+      pack.add(BLOCK.REDSTONE, 4);
+      showToast('The Cairn Warden falls. Red rock spills from the cairn.');
+    }
+    pack.save();
+    renderQuest();
+  }
+}
+
+function renderQuest(): void {
+  const view = quest.view();
+  questTitle.textContent = view.title;
+  questDetail.textContent = view.detail;
+  vitalsFill.style.width = `${Math.max(0, playerHp)}%`;
+}
+
+function openTalk(who: 'oren' | 'sella' | 'vessa'): void {
+  talkWho = who;
+  talkEl.hidden = false;
+  talkTrade.hidden = who !== 'sella';
+  talkName.textContent = who === 'oren' ? NPC_LABEL.oren : who === 'sella' ? NPC_LABEL.sella : NPC_LABEL.vessa;
+  if (who === 'vessa') {
+    if (quest.step === 'rival' || quest.step === 'warden' || quest.step === 'done') {
+      talkLine.textContent = 'The ruins are mine to hold. Draw, walker.';
+      npcs?.setAggro('vessa', true);
+    } else {
+      talkLine.textContent = 'Come back when Oren sends you. Until then the stones stay shut.';
+    }
+    return;
+  }
+  talkLine.textContent = quest.talk(who, pack);
+  pack.save();
+  renderQuest();
+}
+
+function closeTalk(): void {
+  talkWho = null;
+  talkEl.hidden = true;
+}
+
+function hurtPlayer(amount: number): void {
+  if (hurtCool > 0 || amount <= 0 || player.creative) return;
+  hurtCool = 0.7;
+  playerHp = Math.max(0, playerHp - amount);
+  visual?.playClip('hit');
+  renderQuest();
+  if (playerHp > 0) return;
+  playerHp = 100;
+  const seat = lobbySpawn(0);
+  player.x = seat.x;
+  player.z = seat.z;
+  player.y = voxels.groundHeight(player.x, player.z);
+  showToast('The savanna puts you back at the crossing.');
+  renderQuest();
+}
+
+function applyDay(dt: number): void {
+  if (dayFrozen == null) dayClock += dt;
+  const phase = dayFrozen ?? dayPhase(dayClock);
+  const day = daylight(phase);
+  const night = nightAmount(phase);
+  const angle = phase * Math.PI * 2;
+  sun.position.set(player.x + Math.cos(angle) * 48, player.y + 8 + day * 36, player.z + Math.sin(angle) * 28);
+  sun.intensity = 0.18 + day * (2.1 + 1.05 * world.sunDapple);
+  sun.color.setRGB(1, 0.78 + day * 0.14, 0.55 + day * 0.2);
+  hemi.intensity = 0.22 + day * 0.62;
+  ambient.intensity = 0.08 + day * 0.1;
+  const fog = scene.fog as THREE.Fog;
+  fog.color.setRGB(0.18 + day * 0.7, 0.16 + day * 0.48, 0.22 + day * 0.2);
+  fog.near = 40 + day * 15;
+  renderer.toneMappingExposure = 0.62 + day * 0.42 + 0.08 * world.sunDapple;
+  world.setNight(night);
+  document.body.classList.toggle('night', night > 0.55);
+}
+
+function tickNpcs(dt: number): void {
+  if (!npcs || !started) return;
+  hurtCool = Math.max(0, hurtCool - dt);
+  if (quest.step === 'rival' || quest.rivalDown) npcs.setAggro('vessa', quest.step === 'rival');
+  const shard = npcs.pickup(player.x, player.z);
+  if (shard >= 0) {
+    quest.noteShard();
+    showToast(`Sunstone shard ${quest.shards}/3.`);
+    renderQuest();
+  }
+  if (net.role === 'member') {
+    npcs.follow(dt);
+    const vessa = npcs.brains.find((brain) => brain.state.id === 'vessa');
+    const warden = npcs.brains.find((brain) => brain.state.id === 'warden');
+    if (vessa && !vessa.state.alive && !quest.rivalDown) {
+      quest.noteRival();
+      renderQuest();
+    }
+    if (warden && !warden.state.alive && !quest.wardenDown) {
+      quest.noteWarden();
+      renderQuest();
+    }
+  } else {
+    const hurt = npcs.update(dt, performance.now() / 1000, player, !menuOpen && talkEl.hidden);
+    if (hurt > 0) hurtPlayer(hurt);
+    npcSend += dt;
+    if (npcSend >= 0.12 && net.role === 'host') {
+      npcSend = 0;
+      net.sendNpcs(npcPoses());
+    }
+  }
 }
 
 function nearestUse(): { name: string; use: () => void } | null {
@@ -688,6 +862,13 @@ function nearestUse(): { name: string; use: () => void } | null {
   }
   for (const prop of world.props) {
     consider(prop.x, prop.z, prop.name, () => useProp(prop));
+  }
+  const talker = npcs?.nearestTalk(player.x, player.z);
+  if (talker) {
+    const who = talker.state.kind;
+    if (who === 'oren' || who === 'sella' || who === 'vessa') {
+      consider(talker.state.x, talker.state.z, NPC_LABEL[who], () => openTalk(who));
+    }
   }
   return best;
 }
@@ -1100,7 +1281,8 @@ function updatePlayer(dt: number): void {
     if (toastTimer <= 0) toastEl.hidden = true;
   }
   world.update(performance.now() / 1000, dt, playerGroup.position);
-  renderer.toneMappingExposure = 0.98 + 0.2 * world.sunDapple;
+  tickNpcs(dt);
+  applyDay(dt);
   world.dust.position.set(0, 0, 0);
 }
 
@@ -1601,6 +1783,14 @@ const debug = {
   },
   blockAt: (x: number, y: number, z: number) => voxels.getBlock(x, y, z),
   groundAt: (x: number, z: number) => voxels.groundHeight(x, z),
+  npcs: () => npcs?.snapshot() ?? [],
+  quest: () => quest.view(),
+  hp: () => playerHp,
+  day: () => dayFrozen ?? dayPhase(dayClock),
+  setDay: (phase: number | null) => { dayFrozen = phase; },
+  talk: (who: 'oren' | 'sella' | 'vessa') => openTalk(who),
+  closeTalk,
+  strikeNpc: (id: string, amount = 12) => applyNpcHit(id, amount, true),
 };
 (window as unknown as { __DRYREACH__: typeof debug }).__DRYREACH__ = debug;
 
@@ -1708,7 +1898,8 @@ document.getElementById('btn-mute')?.addEventListener('click', () => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started && !menuOpen) {
     e.preventDefault();
-    if (selection) showSelection(null);
+    if (!talkEl.hidden) closeTalk();
+    else if (selection) showSelection(null);
     else openMenu();
     return;
   }
@@ -1817,9 +2008,12 @@ function frame(now: number): void {
 }
 requestAnimationFrame(frame);
 
-loadRigs().then((loaded) => {
+Promise.all([loadRigs(), loadNpcRigs()]).then(([loaded, npcLoaded]) => {
   rigs = loaded;
+  npcs = new NpcField(npcLoaded);
+  scene.add(npcs.group);
   setupPreviews(loaded);
+  renderQuest();
   enterBtn.disabled = false;
   bootStatus.textContent = explicitRoom
     ? 'Four bodies are ready.'
@@ -1827,4 +2021,12 @@ loadRigs().then((loaded) => {
 }).catch((err: unknown) => {
   bootStatus.textContent = 'A body failed to arrive.';
   console.error(err);
+});
+
+document.getElementById('talk-close')?.addEventListener('click', () => closeTalk());
+document.getElementById('talk-trade')?.addEventListener('click', () => {
+  if (talkWho !== 'sella') return;
+  talkLine.textContent = quest.talk('sella', pack);
+  pack.save();
+  renderQuest();
 });

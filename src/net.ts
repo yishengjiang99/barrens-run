@@ -79,7 +79,28 @@ export interface BlockEdit {
   id: number;
   from: string;
 }
-type Msg = Hello | Roster | SnapMsg | Bye | SfxMsg | Full | Census | BlockEdit;
+export interface NpcPose {
+  id: string;
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  anim: 'idle' | 'walk' | 'run' | 'attack' | 'hit';
+  alive: boolean;
+  aggro: boolean;
+}
+export interface NpcSync {
+  t: 'npcs';
+  list: NpcPose[];
+  from: string;
+}
+export interface NpcHit {
+  t: 'npchit';
+  id: string;
+  amount: number;
+  from: string;
+}
+type Msg = Hello | Roster | SnapMsg | Bye | SfxMsg | Full | Census | BlockEdit | NpcSync | NpcHit;
 
 export type NetRole = 'solo' | 'connecting' | 'host' | 'member';
 
@@ -127,6 +148,8 @@ export class RoomClient {
   onRole: (role: NetRole) => void = () => {};
   onSfx: (event: SfxEvent) => void = () => {};
   onBlock: (edit: BlockEdit) => void = () => {};
+  onNpcs: (sync: NpcSync) => void = () => {};
+  onNpcHit: (hit: NpcHit) => void = () => {};
   /** The host refused us because the room already holds ROOM_CAPACITY players. */
   onRoomFull: (room: string) => void = () => {};
   onCensus: (count: number, capacity: number) => void = () => {};
@@ -207,7 +230,15 @@ export class RoomClient {
     this.broadcast({ t: 'block', x, y, z, id, from: this.myId });
   }
 
-  private broadcast(msg: SnapMsg | SfxMsg | BlockEdit): void {
+  sendNpcs(list: NpcPose[]): void {
+    this.broadcast({ t: 'npcs', list, from: this.myId });
+  }
+
+  sendNpcHit(id: string, amount: number): void {
+    this.broadcast({ t: 'npchit', id, amount, from: this.myId });
+  }
+
+  private broadcast(msg: SnapMsg | SfxMsg | BlockEdit | NpcSync | NpcHit): void {
     if (this.role === 'solo') return;
     for (const conn of this.links.values()) {
       if (conn.open) {
@@ -459,6 +490,12 @@ export class RoomClient {
     } else if (msg.t === 'block') {
       if (msg.from === this.myId) return;
       this.onBlock(msg);
+    } else if (msg.t === 'npcs') {
+      if (msg.from === this.myId) return;
+      this.onNpcs(msg);
+    } else if (msg.t === 'npchit') {
+      if (msg.from === this.myId) return;
+      this.onNpcHit(msg);
     } else if (msg.t === 'bye') {
       this.gone.add(msg.id);
       this.known.delete(msg.id);

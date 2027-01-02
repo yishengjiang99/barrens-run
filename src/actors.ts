@@ -108,7 +108,7 @@ export class CharacterVisual {
     this.mixer = new THREE.AnimationMixer(model);
     const actions = {} as Record<ClipName, THREE.AnimationAction>;
     for (const name of CLIP_NAMES) {
-      const clip = extra[name] ?? (BAKED_CLIPS.includes(name) ? clipByName(template.clips, name) : undefined);
+      const clip = extra[name] ?? (BAKED_CLIPS.includes(name) ? clipByName(template.clips, name) : new THREE.AnimationClip(name, 0.4, []));
       if (!clip) throw new Error(`Character is missing the ${name} clip`);
       const action = this.mixer.clipAction(clip);
       action.enabled = true;
